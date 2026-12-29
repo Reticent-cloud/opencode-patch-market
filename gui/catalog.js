@@ -83,25 +83,35 @@ function createCatalog(Http, getRegistry) {
     return { ok: true, items: res.objects.map(toItem), total: res.total }
   }
 
-  /** Full package metadata, including the README when the registry serves one. */
-  async function detail(name) {
-    const url = base() + "/" + encodeURIComponent(name).replace(/%40/g, "@")
-    const res = await Http.FetchAsync({ url, timeout: 25 })
-    if (!res.ok || !res.json) {
-      return { ok: false, error: res.error || "HTTP " + res.status }
-    }
-    const p = res.json
-    const versions = Object.keys(p.versions || {})
+  function detailFromManifest(p, name, version) {
+    const rawReadme = String(p.readme || "")
+    const readme = /^ERROR:\s*No README data found!/i.test(rawReadme.trim()) ? "" : rawReadme
     return {
       ok: true,
       name: p.name || name,
       description: p.description || "",
-      readme: p.readme || "",
-      latest: (p["dist-tags"] && p["dist-tags"].latest) || versions[versions.length - 1] || "",
-      versions: versions.slice(-20).reverse(),
-      homepage: (p.homepage || (p.links && p.links.homepage) || ""),
+      readme,
+      latest: p.version || version || "",
+      versions: p.version ? [p.version] : [],
+      homepage: p.homepage || (p.links && p.links.homepage) || "",
       repository: typeof p.repository === "string" ? p.repository : (p.repository && p.repository.url) || "",
     }
+  }
+
+  // Fetch the version manifest instead of the full packument: popular packages
+  // (for example @opencode-ai/plugin) have multi-megabyte packuments that exceed
+  // the host HTTP response cap ("body exceeds 16777216 bytes").
+  async function detail(name, version) {
+    const pkg = encodeURIComponent(name).replace(/%40/g, "@")
+    const urls = [base() + "/" + pkg + "/latest"]
+    if (version) urls.push(base() + "/" + pkg + "/" + encodeURIComponent(version))
+    let lastError = ""
+    for (const url of urls) {
+      const res = await Http.FetchAsync({ url, timeout: 25 })
+      if (res.ok && res.json) return detailFromManifest(res.json, name, version)
+      lastError = res.error || (res.status ? "HTTP " + res.status : "no response from registry")
+    }
+    return { ok: false, error: lastError || "package not found" }
   }
 
   return { search, detail, base }

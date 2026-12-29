@@ -24,6 +24,8 @@
   "market.detail": "Details",
   "market.back": "Back",
   "market.open.npm": "Open npm page",
+  "market.copy.name": "Click to copy name",
+  "market.copy.ok": "Name copied",
   "market.scope": "Scope",
   "market.scope.global": "Global",
   "market.scope.project": "Project",

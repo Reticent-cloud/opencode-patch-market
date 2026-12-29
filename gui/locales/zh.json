@@ -24,6 +24,8 @@
   "market.detail": "详情",
   "market.back": "返回",
   "market.open.npm": "打开 npm 页面",
+  "market.copy.name": "点击复制名称",
+  "market.copy.ok": "已复制名称",
   "market.scope": "安装到",
   "market.scope.global": "全局",
   "market.scope.project": "当前项目",

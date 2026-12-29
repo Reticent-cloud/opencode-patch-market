@@ -325,7 +325,7 @@ module.exports = plugin.defineWindow((ctx) => {
     // component content instead, and keep it as a fallback for installed
     // packages the registry cannot serve (offline / unpublished).
     const fromRegistry = !entry || /^npm:/.test(String(entry.source || ""))
-    let res = fromRegistry ? await catalog.detail(item.name) : null
+    let res = fromRegistry ? await catalog.detail(item.name, item.version || "") : null
     if (entry && (!res || !res.ok)) {
       const local = await readEntryReadme(entry)
       if (local.ok) res = { ok: true, readme: local.readme }
@@ -1022,14 +1022,38 @@ module.exports = plugin.defineWindow((ctx) => {
             redraw()
           }),
         }),
-        ui.text(item.name, {
-          key: "name",
-          size: 13,
-          color: "text-strong",
-          grow: 1,
-          minW: 0,
-          truncate: true,
-        }),
+        ui.row(
+          {
+            key: "name-copy",
+            grow: 1,
+            minW: 0,
+            gap: 4,
+            align: "center",
+            role: "button",
+            cursor: "pointer",
+            radius: 4,
+            px: 4,
+            py: 2,
+            hover: "surface-hover",
+            press: "surface-press",
+            help: I18n.T("market.copy.name"),
+            onPress: view.Handler(() => {
+              System.CopyText(item.name)
+              Toast.Success(I18n.T("market.copy.ok"), item.name)
+            }),
+          },
+          [
+            ui.text(item.name, {
+              key: "name",
+              size: 13,
+              color: "text-strong",
+              grow: 1,
+              minW: 0,
+              truncate: true,
+              help: I18n.T("market.copy.name"),
+            }),
+          ],
+        ),
         item.links && item.links.npm
           ? ui.iconButton({
               key: "link",
