@@ -45,9 +45,72 @@ module.exports = plugin.defineWindow((ctx) => {
   let detailSeq = 0
   let aiModelSetting = null
   const searchPoll = { pending: "", since: 0, lastRun: "" }
+  const scroll = { fy: 0, maxY: 0, key: "" }
 
-  // Shared by the Settings row and the panel footer: model options for the
-  // AI summary / translation calls.
+  // Scrollable body container that reports its position so the custom
+  // right-edge thumb can track (and jump) it via Layout.ScrollSet.
+  function scrollCol(view, key, children, extra) {
+    return ui.col(
+      Object.assign(
+        {
+          key,
+          w: "full",
+          grow: 1,
+          minH: 0,
+          gap: 2,
+          scrollY: true,
+          onScroll: view.Handler((e) => {
+            const fy = typeof e.fy === "number" ? e.fy : 0
+            const maxY = typeof e.maxY === "number" ? e.maxY : 0
+            if (scroll.key !== key || Math.abs(fy - scroll.fy) > 0.002 || maxY !== scroll.maxY) {
+              scroll.fy = fy
+              scroll.maxY = maxY
+              scroll.key = key
+              redraw()
+            }
+          }),
+        },
+        extra || {},
+      ),
+      children,
+    )
+  }
+
+  // Custom scroll thumb pinned to the panel's right edge. The native renderer
+  // draws no scrollbar, so this provides position feedback and drag-to-jump.
+  function scrollThumb(view, panelHeight) {
+    const trackH = Math.max(90, (panelHeight || 600) - 70)
+    const thumbH = 46
+    const show = scroll.maxY > 0
+    const top = 24 + Math.round(Math.min(1, Math.max(0, scroll.fy)) * Math.max(0, trackH - thumbH))
+    return ui.box({
+      key: "scroll-thumb",
+      w: 5,
+      h: thumbH,
+      radius: 3,
+      fill: "text-weak",
+      opacity: show ? (scroll.hovered ? 0.9 : 0.55) : 0,
+      disabled: !show,
+      pin: { right: 3, top },
+      onHover: view.Handler((e) => {
+        if (e.entered !== undefined) {
+          scroll.hovered = !!e.entered
+          redraw()
+        }
+      }),
+      onDrag: view.Handler((e) => {
+        if (!show || e.phase === "down") return
+        let frac = null
+        if (typeof e.y === "number" && trackH > 0) {
+          frac = (e.y - 24) / Math.max(1, trackH - thumbH)
+        }
+        if (frac === null && typeof e.fy === "number") frac = e.fy
+        if (frac === null || !isFinite(frac)) return
+        frac = Math.min(1, Math.max(0, frac))
+        Layout.ScrollSet(scroll.key, Math.round(frac * scroll.maxY))
+      }),
+    })
+  }
   function aiModelOptions() {
     const entries = Models.List() || []
     const options = [{ value: "", label: I18n.T("market.setting.model.auto") }].concat(
@@ -479,6 +542,7 @@ module.exports = plugin.defineWindow((ctx) => {
         : "",
       prefs.Get().autoTranslate !== false ? "at" : "AT",
       prefs.Get().aiModel || "",
+      scroll.key + ":" + Math.round(scroll.fy * 100) + ":" + (scroll.maxY > 0 ? 1 : 0) + (scroll.hovered ? "H" : ""),
       state.installedLoaded ? 1 : 0,
       state.installed.map((e) => e.id).join(","),
       state.busy,
@@ -540,6 +604,9 @@ module.exports = plugin.defineWindow((ctx) => {
       onChange: view.Handler((e) => {
         state.tab = e.value
         state.error = ""
+        scroll.fy = 0
+        scroll.maxY = 0
+        scroll.key = ""
         if (state.tab === "installed" && !state.installedLoaded) {
           task.spawn(() => refreshInstalled())
         }
@@ -1194,17 +1261,19 @@ module.exports = plugin.defineWindow((ctx) => {
   function build(view, props) {
     const children = [header(view)]
     if (state.detail != null) {
-      children.push(ui.col({ key: "body", w: "full", grow: 1, minH: 0, gap: 6, scrollY: true }, detailBody(view)))
+      children.push(scrollCol(view, "body-detail", detailBody(view), { gap: 6 }))
     } else {
       children.push(tabBar(view))
       if (state.tab === "market") {
         children.push(...marketControls(view))
-        children.push(ui.col({ key: "body", w: "full", grow: 1, minH: 0, gap: 2, scrollY: true }, marketList(view)))
+        children.push(scrollCol(view, "body-market", marketList(view), { gap: 2 }))
       } else {
         children.push(
-          ui.col(
-            { key: "body", w: "full", grow: 1, minH: 0, gap: 6, scrollY: true },
+          scrollCol(
+            view,
+            state.tab === "installed" ? "body-installed" : "body-local",
             state.tab === "installed" ? installedBody(view) : localBody(view),
+            { gap: 6 },
           ),
         )
       }
@@ -1224,6 +1293,7 @@ module.exports = plugin.defineWindow((ctx) => {
         modelSelect(view, "footer-model"),
       ]),
     )
+    children.push(scrollThumb(view, props && props.height))
     return ui.col(
       {
         key: "root",
