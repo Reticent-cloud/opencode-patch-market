@@ -29,6 +29,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const Layout = ctx.GetService("Layout")
   const System = ctx.GetService("System")
   const Store = ctx.GetService("Store")
+  const Models = ctx.GetService("Models")
 
   const prefs = Store.Value("prefs", { scope: "global", registry: DEFAULT_REGISTRY })
   const aiCache = Store.Value("aiCache", {})
@@ -42,7 +43,41 @@ module.exports = plugin.defineWindow((ctx) => {
   // editor and search once typing pauses (debounced).
   let disposed = false
   let detailSeq = 0
+  let aiModelSetting = null
   const searchPoll = { pending: "", since: 0, lastRun: "" }
+
+  // Shared by the Settings row and the panel footer: model options for the
+  // AI summary / translation calls.
+  function aiModelOptions() {
+    const entries = Models.List() || []
+    const options = [{ value: "", label: I18n.T("market.setting.model.auto") }].concat(
+      entries.map((m) => ({
+        value: m.providerId + "/" + m.modelId,
+        label: (m.providerName ? m.providerName + " · " : "") + m.name,
+      })),
+    )
+    const current = prefs.Get().aiModel || ""
+    if (current && !options.some((o) => o.value === current)) {
+      options.push({ value: current, label: current + "（自定义）" })
+    }
+    return { options, current }
+  }
+
+  function modelSelect(view, key) {
+    const { options, current } = aiModelOptions()
+    return ui.select({
+      key,
+      options,
+      value: current,
+      placeholder: I18n.T("market.setting.model.auto"),
+      onChange: view.Handler((e) => {
+        const p = prefs.Get()
+        prefs.Set(Object.assign({}, p, { aiModel: e.value || "" }))
+        if (aiModelSetting) aiModelSetting.Refresh()
+        redraw()
+      }),
+    })
+  }
 
   function pollSearch() {
     if (disposed) return
@@ -443,6 +478,7 @@ module.exports = plugin.defineWindow((ctx) => {
           (state.detail.error || "")
         : "",
       prefs.Get().autoTranslate !== false ? "at" : "AT",
+      prefs.Get().aiModel || "",
       state.installedLoaded ? 1 : 0,
       state.installed.map((e) => e.id).join(","),
       state.busy,
@@ -1174,12 +1210,19 @@ module.exports = plugin.defineWindow((ctx) => {
       }
     }
     children.push(
-      ui.text(I18n.T("market.registry", { url: catalog.base() }), {
-        key: "registry",
-        size: 10,
-        color: "text-weak",
-        truncate: true,
-      }),
+      ui.row({ key: "footer", w: "full", gap: 8, align: "center" }, [
+        ui.text(I18n.T("market.registry", { url: catalog.base() }), {
+          key: "registry",
+          size: 10,
+          color: "text-weak",
+          grow: 1,
+          minW: 0,
+          truncate: true,
+          help: catalog.base(),
+        }),
+        ui.text("AI", { key: "ai-label", size: 10, color: "text-weak" }),
+        modelSelect(view, "footer-model"),
+      ]),
     )
     return ui.col(
       {
@@ -1246,37 +1289,12 @@ module.exports = plugin.defineWindow((ctx) => {
     },
   })
 
-  const Models = ctx.GetService("Models")
-  const aiModelSetting = ctx.AddSetting({
+  aiModelSetting = ctx.AddSetting({
     id: "ai-model",
     title: I18n.T("market.setting.model"),
     description: I18n.T("market.setting.model.desc"),
     keywords: "AI model 模型 翻译 总结 translate summarize",
-    render: (view) => {
-      const entries = Models.List() || []
-      const options = [{ value: "", label: I18n.T("market.setting.model.auto") }].concat(
-        entries.map((m) => ({
-          value: m.providerId + "/" + m.modelId,
-          label: (m.providerName ? m.providerName + " · " : "") + m.name,
-        })),
-      )
-      const current = prefs.Get().aiModel || ""
-      if (current && !options.some((o) => o.value === current)) {
-        options.push({ value: current, label: current + "（自定义）" })
-      }
-      return ui.select({
-        key: "ai-model",
-        options,
-        value: current,
-        placeholder: I18n.T("market.setting.model.auto"),
-        onChange: view.Handler((e) => {
-          const p = prefs.Get()
-          prefs.Set(Object.assign({}, p, { aiModel: e.value || "" }))
-          aiModelSetting.Refresh()
-          redraw()
-        }),
-      })
-    },
+    render: (view) => modelSelect(view, "ai-model-setting"),
   })
 
   ctx.Disposing.Connect(() => {
