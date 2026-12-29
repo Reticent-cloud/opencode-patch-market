@@ -232,6 +232,26 @@ module.exports = plugin.defineWindow((ctx) => {
     redraw()
   }
 
+  function stripFrontmatter(text) {
+    const src = String(text || "")
+    const m = /^---\r?\n[\s\S]*?\r?\n---\r?\n?/.exec(src)
+    return m ? src.slice(m[0].length) : src
+  }
+
+  /** Read the first available local component (preferring skills) as detail body. */
+  async function readEntryReadme(entry) {
+    const files = (entry && entry.files) || []
+    const skillFiles = files.filter((rel) => /^(skill|skills)[\\/]/.test(String(rel)))
+    const ordered = skillFiles.concat(files.filter((rel) => skillFiles.indexOf(rel) === -1))
+    let lastError = ""
+    for (const rel of ordered) {
+      const res = await runOp(Process, "read-file", Object.assign(targetPayload(), { rel }))
+      if (res.ok && res.content) return { ok: true, readme: stripFrontmatter(res.content) }
+      if (!res.ok && res.error) lastError = res.error
+    }
+    return { ok: false, error: lastError }
+  }
+
   async function openDetail(item, entry) {
     const seq = ++detailSeq
     state.detail = {
@@ -249,7 +269,17 @@ module.exports = plugin.defineWindow((ctx) => {
       error: "",
     }
     redraw()
-    const res = await catalog.detail(item.name)
+    // Manually installed skills and other non-npm entries have no registry
+    // package to fetch: querying npm always fails with 404. Read their local
+    // component content instead, and keep it as a fallback for installed
+    // packages the registry cannot serve (offline / unpublished).
+    const fromRegistry = !entry || /^npm:/.test(String(entry.source || ""))
+    let res = fromRegistry ? await catalog.detail(item.name) : null
+    if (entry && (!res || !res.ok)) {
+      const local = await readEntryReadme(entry)
+      if (local.ok) res = { ok: true, readme: local.readme }
+      else if (!res) res = { ok: false, error: local.error || "" }
+    }
     if (state.detail && seq === detailSeq && state.detail.item.name === item.name) {
       state.detail.loading = false
       if (res.ok) {
