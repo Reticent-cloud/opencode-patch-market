@@ -33,16 +33,23 @@ OpenCode Desktop 的市场面板：在侧边栏里浏览、搜索并一键安装
 
 **方式一：git clone（推荐，方便后续更新）**
 
+两个源内容一致，任选其一（国内推荐 Gitee）：
+
 ```bash
 # 克隆到全局插件目录
+# 源 1：Gitee（国内直连）
 git clone https://gitee.com/reticentcloud/open-code-market.git ~/.config/opencode/plugins/opencode-market
+# 源 2：GitHub
+git clone https://github.com/Reticent-cloud/opencode-patch-market.git ~/.config/opencode/plugins/opencode-market
+
 # Windows:
 # git clone https://gitee.com/reticentcloud/open-code-market.git %USERPROFILE%\.config\opencode\plugins\opencode-market
+# git clone https://github.com/Reticent-cloud/opencode-patch-market.git %USERPROFILE%\.config\opencode\plugins\opencode-market
 ```
 
 **方式二：下载 ZIP**
 
-1. 仓库页 →「克隆/下载」→ Download ZIP，解压
+1. 仓库页（[Gitee](https://gitee.com/reticentcloud/open-code-market) / [GitHub](https://github.com/Reticent-cloud/opencode-patch-market)）→「克隆/下载」/ Code → Download ZIP，解压
 2. 放到全局插件目录：`~/.config/opencode/plugins/opencode-market`
    （Windows：`%USERPROFILE%\.config\opencode\plugins\opencode-market`）
 
