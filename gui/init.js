@@ -4,6 +4,7 @@ const plugin = require("@opencode/plugin")
 const ui = require("@opencode/ui")
 const { runOp } = require("./installer.js")
 const { generateWithServer } = require("./ai.js")
+const { dragFraction, targetIndex, splitMarkdownChunks } = require("./scroll.js")
 const { createCatalog, DEFAULT_REGISTRY } = require("./catalog.js")
 
 const PANEL_ID = "main"
@@ -47,35 +48,64 @@ module.exports = plugin.defineWindow((ctx) => {
   let detailSeq = 0
   let aiModelSetting = null
   const searchPoll = { pending: "", since: 0, lastRun: "" }
-  const scroll = { fy: 0, maxY: 0, key: "" }
+  const scroll = {
+    fy: 0,
+    actualFy: 0,
+    maxY: 0,
+    key: "",
+    hovered: false,
+    dragging: false,
+    dragStartFy: 0,
+    counts: {},
+    targets: {},
+  }
 
-  // Scrollable body container that reports its position so the custom
-  // right-edge thumb can track (and jump) it via Layout.ScrollSet.
-  function scrollCol(view, key, children, extra) {
-    return ui.col(
-      Object.assign(
-        {
-          key,
-          w: "full",
-          grow: 1,
-          minH: 0,
-          gap: 2,
-          scrollY: true,
-          onScroll: view.Handler((e) => {
-            const fy = typeof e.fy === "number" ? e.fy : 0
-            const maxY = typeof e.maxY === "number" ? e.maxY : 0
-            if (scroll.key !== key || Math.abs(fy - scroll.fy) > 0.002 || maxY !== scroll.maxY) {
-              scroll.fy = fy
-              scroll.maxY = maxY
-              scroll.key = key
-              redraw()
-            }
-          }),
-        },
-        extra || {},
-      ),
-      children,
+  function clearScroll() {
+    scroll.fy = 0
+    scroll.actualFy = 0
+    scroll.maxY = 0
+    scroll.key = ""
+    scroll.dragging = false
+    scroll.targets = {}
+  }
+
+  // The panel body is a virtual list: its `scrollToIndex` is the only host
+  // API that can move a viewport programmatically (Layout.ScrollSet only
+  // stores an offset; it does not scroll any widget). Each body row maps to
+  // one virtual row, so dragging the thumb can jump by row.
+  function scrollCol(view, key, rows, extra) {
+    const items = (rows || []).filter(Boolean)
+    scroll.counts[key] = items.length
+    const target = scroll.targets[key]
+    const props = Object.assign(
+      {
+        key,
+        w: "full",
+        grow: 1,
+        minH: 0,
+        gap: 2,
+        count: items.length,
+        estimatedRowHeight: 64,
+        version: version(),
+        rowKey: (i) => key + ":" + i,
+        renderRow: (i) => items[i] || ui.box({ key: "empty-row", w: "full", h: 1 }),
+        scrollToIndex: target === undefined ? null : target,
+        onScroll: view.Handler((e) => {
+          const fy = typeof e.fy === "number" ? e.fy : 0
+          const maxY = typeof e.maxY === "number" ? e.maxY : 0
+          const changedKey = scroll.key !== key
+          const changedFy = Math.abs(fy - scroll.actualFy) > 0.002
+          const changedMax = maxY !== scroll.maxY
+          scroll.actualFy = fy
+          scroll.maxY = maxY
+          scroll.key = key
+          if (!scroll.dragging) scroll.fy = fy
+          if (changedKey || changedFy || changedMax) redraw()
+        }),
+      },
+      extra || {},
     )
+    return ui.virtualList(props)
   }
 
   // Custom scroll thumb pinned to the panel's right edge. The native renderer
@@ -83,16 +113,18 @@ module.exports = plugin.defineWindow((ctx) => {
   function scrollThumb(view, panelHeight) {
     const trackH = Math.max(90, (panelHeight || 600) - 70)
     const thumbH = 46
+    const travel = Math.max(1, trackH - thumbH)
     const show = scroll.maxY > 0
-    const top = 24 + Math.round(Math.min(1, Math.max(0, scroll.fy)) * Math.max(0, trackH - thumbH))
+    const top = 24 + Math.round(Math.min(1, Math.max(0, scroll.fy)) * travel)
     return ui.box({
       key: "scroll-thumb",
       w: 5,
       h: thumbH,
       radius: 3,
       fill: "text-weak",
-      opacity: show ? (scroll.hovered ? 0.9 : 0.55) : 0,
+      opacity: show ? (scroll.hovered || scroll.dragging ? 0.9 : 0.55) : 0,
       disabled: !show,
+      cursor: "pointer",
       pin: { right: 3, top },
       onHover: view.Handler((e) => {
         if (e.entered !== undefined) {
@@ -101,15 +133,28 @@ module.exports = plugin.defineWindow((ctx) => {
         }
       }),
       onDrag: view.Handler((e) => {
-        if (!show || e.phase === "down") return
-        let frac = null
-        if (typeof e.y === "number" && trackH > 0) {
-          frac = (e.y - 24) / Math.max(1, trackH - thumbH)
+        if (!show) return
+        const key = scroll.key
+        if (e.phase === "down") {
+          scroll.dragging = true
+          scroll.dragStartFy = scroll.fy
+          scroll.hovered = true
+          redraw()
+          return
         }
-        if (frac === null && typeof e.fy === "number") frac = e.fy
-        if (frac === null || !isFinite(frac)) return
-        frac = Math.min(1, Math.max(0, frac))
-        Layout.ScrollSet(scroll.key, Math.round(frac * scroll.maxY))
+        if (e.phase === "up" || e.cancelled) {
+          scroll.dragging = false
+          scroll.fy = scroll.actualFy
+          if (key) delete scroll.targets[key]
+          redraw()
+          return
+        }
+        if (e.phase !== "move" || !key) return
+        const next = dragFraction(scroll.dragStartFy, e.dy, travel)
+        scroll.fy = next
+        const idx = targetIndex(next, scroll.counts[key] || 0)
+        if (idx !== null) scroll.targets[key] = idx
+        redraw()
       }),
     })
   }
@@ -270,6 +315,7 @@ module.exports = plugin.defineWindow((ctx) => {
       aiError: "",
       error: "",
     }
+    clearScroll()
     redraw()
     // Manually installed skills and other non-npm entries have no registry
     // package to fetch: querying npm always fails with 404. Read their local
@@ -594,7 +640,7 @@ module.exports = plugin.defineWindow((ctx) => {
         : "",
       prefs.Get().autoTranslate !== false ? "at" : "AT",
       prefs.Get().aiModel || "",
-      scroll.key + ":" + Math.round(scroll.fy * 100) + ":" + (scroll.maxY > 0 ? 1 : 0) + (scroll.hovered ? "H" : ""),
+      scroll.key + ":" + Math.round(scroll.fy * 100) + ":" + (scroll.maxY > 0 ? 1 : 0) + (scroll.hovered ? "H" : "") + (scroll.dragging ? "D" : ""),
       state.installedLoaded ? 1 : 0,
       state.installed.map((e) => e.id).join(","),
       state.busy,
@@ -656,9 +702,7 @@ module.exports = plugin.defineWindow((ctx) => {
       onChange: view.Handler((e) => {
         state.tab = e.value
         state.error = ""
-        scroll.fy = 0
-        scroll.maxY = 0
-        scroll.key = ""
+        clearScroll()
         if (state.tab === "installed" && !state.installedLoaded) {
           task.spawn(() => refreshInstalled())
         }
@@ -874,7 +918,82 @@ module.exports = plugin.defineWindow((ctx) => {
         ]),
       ]
     }
-    return [ui.col({ key: "list", w: "full", gap: 2 }, items.map((item) => marketRow(view, item)))]
+    return items.map((item) => marketRow(view, item))
+  }
+
+  function markdownRows(text, keyBase) {
+    return splitMarkdownChunks(text, 700, 2400).map((source, i) =>
+      ui.markdown({ key: keyBase + "-" + i, source, size: "small", w: "full" }),
+    )
+  }
+
+  function componentRows(view, entry) {
+    const groups = entryGroups(entry)
+    const rows = [
+      ui.divider({ key: "components-divider" }),
+      ui.row({ key: "components-title", w: "full", gap: 6, align: "center" }, [
+        ui.icon("bullet-list", { key: "icon", size: 14, color: "icon-weak" }),
+        ui.text(
+          I18n.T("market.inst.components") + " (" + (entry.files || []).length + ")",
+          { key: "text", size: 12, color: "text-strong" },
+        ),
+      ]),
+    ]
+    for (const type of Object.keys(groups)) {
+      rows.push(
+        ui.text(I18n.T("market.types." + type), {
+          key: "grp-title-" + type,
+          size: 11,
+          color: "text-weak",
+        }),
+      )
+      for (const comp of groups[type]) {
+        rows.push(
+          ui.row(
+            {
+              key: "comp-" + comp.rel,
+              w: "full",
+              minH: 26,
+              px: 6,
+              py: 3,
+              gap: 6,
+              align: "center",
+              radius: 5,
+              role: "button",
+              cursor: "pointer",
+              hover: "surface-hover",
+              press: "surface-press",
+              onPress: view.Handler(() => {
+                task.spawn(() => openComponentFile(entry, comp))
+              }),
+            },
+            [
+              ui.icon(
+                type === "skill"
+                  ? "post-skill"
+                  : type === "agent"
+                    ? "models"
+                    : type === "command"
+                      ? "terminal"
+                      : "extensions",
+                { key: "icon", size: 12, color: "icon-weak" },
+              ),
+              ui.text(comp.name, {
+                key: "name",
+                size: 12,
+                color: "text-base",
+                grow: 1,
+                minW: 0,
+                truncate: true,
+                help: comp.rel,
+              }),
+              ui.icon("outline-chevron-right", { key: "go", size: 10, color: "icon-weak" }),
+            ],
+          ),
+        )
+      }
+    }
+    return rows
   }
 
   function detailBody(view) {
@@ -890,6 +1009,7 @@ module.exports = plugin.defineWindow((ctx) => {
           label: I18n.T("market.back"),
           onPress: view.Handler(() => {
             state.detail = null
+            clearScroll()
             redraw()
           }),
         }),
@@ -989,70 +1109,7 @@ module.exports = plugin.defineWindow((ctx) => {
             w: "full",
           })
         : null,
-      d.entry
-        ? ui.col({ key: "components", w: "full", gap: 6 }, [
-            ui.divider({ key: "components-divider" }),
-            ui.row({ key: "components-title", w: "full", gap: 6, align: "center" }, [
-              ui.icon("bullet-list", { key: "icon", size: 14, color: "icon-weak" }),
-              ui.text(
-                I18n.T("market.inst.components") + " (" + (d.entry.files || []).length + ")",
-                { key: "text", size: 12, color: "text-strong" },
-              ),
-            ]),
-            ...Object.keys(entryGroups(d.entry)).map((type) =>
-              ui.col({ key: "grp-" + type, w: "full", gap: 2 }, [
-                ui.text(I18n.T("market.types." + type), {
-                  key: "grp-title",
-                  size: 11,
-                  color: "text-weak",
-                }),
-                ...entryGroups(d.entry)[type].map((comp) =>
-                  ui.row(
-                    {
-                      key: "comp-" + comp.rel,
-                      w: "full",
-                      minH: 26,
-                      px: 6,
-                      py: 3,
-                      gap: 6,
-                      align: "center",
-                      radius: 5,
-                      role: "button",
-                      cursor: "pointer",
-                      hover: "surface-hover",
-                      press: "surface-press",
-                      onPress: view.Handler(() => {
-                        task.spawn(() => openComponentFile(d.entry, comp))
-                      }),
-                    },
-                    [
-                      ui.icon(
-                        type === "skill"
-                          ? "post-skill"
-                          : type === "agent"
-                            ? "models"
-                            : type === "command"
-                              ? "terminal"
-                              : "extensions",
-                        { key: "icon", size: 12, color: "icon-weak" },
-                      ),
-                      ui.text(comp.name, {
-                        key: "name",
-                        size: 12,
-                        color: "text-base",
-                        grow: 1,
-                        minW: 0,
-                        truncate: true,
-                        help: comp.rel,
-                      }),
-                      ui.icon("outline-chevron-right", { key: "go", size: 10, color: "icon-weak" }),
-                    ],
-                  ),
-                ),
-              ]),
-            ),
-          ])
-        : null,
+      ...(d.entry ? componentRows(view, d.entry) : []),
       d.readme
         ? ui.row({ key: "lang-row", w: "full", gap: 8, align: "center" }, [
             ui.segmented({
@@ -1088,13 +1145,15 @@ module.exports = plugin.defineWindow((ctx) => {
           ].filter(Boolean))
         : null,
       ui.divider({ key: "divider" }),
-      d.sub
+      ...(d.sub
         ? d.sub.loading
-          ? ui.col({ key: "sub-loading", w: "full", align: "center", pad: 16, gap: 8 }, [
-              ui.loader({ key: "loader", size: 16 }),
-              ui.text(I18n.T("market.loading"), { key: "text", size: 12, color: "text-weak" }),
-            ])
-          : ui.col({ key: "sub", w: "full", gap: 6 }, [
+          ? [
+              ui.col({ key: "sub-loading", w: "full", align: "center", pad: 16, gap: 8 }, [
+                ui.loader({ key: "loader", size: 16 }),
+                ui.text(I18n.T("market.loading"), { key: "text", size: 12, color: "text-weak" }),
+              ]),
+            ]
+          : [
               ui.row({ key: "sub-head", w: "full", gap: 8, align: "center" }, [
                 ui.iconButton({
                   key: "sub-back",
@@ -1116,22 +1175,41 @@ module.exports = plugin.defineWindow((ctx) => {
                   truncate: true,
                 }),
               ]),
-              d.sub.error
-                ? ui.text(d.sub.error, { key: "sub-error", size: 11, color: "status-warning", w: "full" })
-                : ui.markdown({ key: "sub-md", source: d.sub.content, size: "small", w: "full" }),
-            ])
+              ...(d.sub.error
+                ? [
+                    ui.text(d.sub.error, {
+                      key: "sub-error",
+                      size: 11,
+                      color: "status-warning",
+                      w: "full",
+                    }),
+                  ]
+                : markdownRows(d.sub.content, "sub-md")),
+            ]
         : d.loading
-          ? ui.col({ key: "readme-loading", w: "full", align: "center", pad: 16, gap: 8 }, [
-              ui.loader({ key: "loader", size: 16 }),
-              ui.text(I18n.T("market.readme.loading"), { key: "text", size: 12, color: "text-weak" }),
-            ])
+          ? [
+              ui.col({ key: "readme-loading", w: "full", align: "center", pad: 16, gap: 8 }, [
+                ui.loader({ key: "loader", size: 16 }),
+                ui.text(I18n.T("market.readme.loading"), {
+                  key: "text",
+                  size: 12,
+                  color: "text-weak",
+                }),
+              ]),
+            ]
           : d.lang === "zh" && d.translation
-            ? ui.markdown({ key: "readme", source: d.translation, size: "small", w: "full" })
+            ? markdownRows(d.translation, "readme")
             : d.readme
-              ? ui.markdown({ key: "readme", source: d.readme, size: "small", w: "full" })
-              : ui.text(I18n.T("market.readme.empty"), { key: "readme-empty", size: 12, color: "text-weak" }),
-      d.analysis
-        ? ui.col({ key: "analysis", w: "full", gap: 6 }, [
+              ? markdownRows(d.readme, "readme")
+              : [
+                  ui.text(I18n.T("market.readme.empty"), {
+                    key: "readme-empty",
+                    size: 12,
+                    color: "text-weak",
+                  }),
+                ]),
+      ...(d.analysis
+        ? [
             ui.divider({ key: "analysis-divider" }),
             ui.row({ key: "analysis-title", w: "full", gap: 6, align: "center" }, [
               ui.icon("flask", { key: "icon", size: 14, color: "icon-weak" }),
@@ -1143,9 +1221,9 @@ module.exports = plugin.defineWindow((ctx) => {
               color: "text-weak",
               w: "full",
             }),
-            ui.markdown({ key: "analysis-md", source: d.analysis, size: "small", w: "full" }),
-          ])
-        : null,
+            ...markdownRows(d.analysis, "analysis-md"),
+          ]
+        : []),
     ].filter(Boolean)
   }
 
