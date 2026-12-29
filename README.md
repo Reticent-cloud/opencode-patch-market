@@ -5,7 +5,7 @@ OpenCode Desktop 的市场面板：在侧边栏里浏览、搜索并一键安装
 ## 功能
 
 - **发现**：搜索 npm 上的 opencode 技能/专家/命令/插件包（按类别筛选），查看详情（README），一键安装；已装且有新版时显示**更新**按钮
-- **详情页 AI 能力**（使用你在 `opencode.json` 里配置的模型，如 MiMo）：
+- **详情页 AI 能力**（复用 OpenCode 当前已配置的模型与凭据，可在面板底部或插件设置里选择模型）：
   - **自动翻译**：README 打开即自动翻译成中文，可随时切回原文，右上角可开关
   - **AI 总结**：一键生成简短介绍（一段话说明它干什么 + 主要能力 + 使用方式 + 安全提示）
   - 结果缓存（按包@版本），重复查看不再重复调用模型
@@ -86,12 +86,12 @@ npm test        # node --test：扫描/安装/卸载/更新/冲突/路径安全/
 ## 需求
 
 - OpenCode Desktop（Rust 桌面端，GUI 插件 API contract 1.21+）
-- `node` 在 PATH 上（安装器用它做文件操作和 AI 调用）
+- `node` 在 PATH 上（安装器用它做文件操作）
 - `npm`（从 npm 源安装时）；`git`（从 git 地址安装时）
-- AI 总结/翻译功能使用 `opencode.json` 中已配置的模型，无需额外配置
+- AI 总结/翻译功能通过 OpenCode 服务端复用已配置的模型，无需额外配置
 
 ## 说明
 
 - 市场搜索默认走 `https://registry.npmmirror.com`，可在插件 Store 的 `prefs.registry` 修改
-- AI 翻译/解析走 `opencode.json` 中配置的模型（`prefs.aiModel` 可指定 `provider/model`，默认取配置里的默认模型）；每看一个新包会调用一次翻译，注意 token 消耗
+- AI 翻译/解析调用 OpenCode 服务端的 `POST /api/experimental/generate/text`（`prefs.aiModel` 可指定 `provider/model`，留空时使用 OpenCode 的默认模型；旧版宿主会回退到读取 `opencode.json` 的配置）；每看一个新包会调用一次翻译，注意 token 消耗
 - 技能/专家是文本指令，安装第三方内容前建议先跑一次「AI 解析」看安全提示

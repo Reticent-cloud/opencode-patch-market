@@ -3,6 +3,7 @@
 const plugin = require("@opencode/plugin")
 const ui = require("@opencode/ui")
 const { runOp } = require("./installer.js")
+const { generateWithServer } = require("./ai.js")
 const { createCatalog, DEFAULT_REGISTRY } = require("./catalog.js")
 
 const PANEL_ID = "main"
@@ -30,6 +31,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const System = ctx.GetService("System")
   const Store = ctx.GetService("Store")
   const Models = ctx.GetService("Models")
+  const Server = ctx.GetService("Server")
 
   const prefs = Store.Value("prefs", { scope: "global", registry: DEFAULT_REGISTRY })
   const aiCache = Store.Value("aiCache", {})
@@ -351,6 +353,26 @@ module.exports = plugin.defineWindow((ctx) => {
     }
   }
 
+  function friendlyAiError(error) {
+    const text = String(error || "")
+    if (/no model configured/i.test(text)) {
+      return "未找到可用模型，请先在 OpenCode 中配置模型，或在插件设置中选择 AI 模型"
+    }
+    return text
+  }
+
+  // Prefer the OpenCode server's own one-shot generation route: it already
+  // knows the configured providers, credentials and default model. Older
+  // hosts without that route fall back to the installer's opencode.json path.
+  async function callAi(payload) {
+    const viaServer = await generateWithServer(Server, Models, payload, state.directory || "")
+    if (viaServer.ok) return viaServer
+    if (!viaServer.fallback) return { ok: false, error: friendlyAiError(viaServer.error) }
+    const legacy = await runOp(Process, "ai", payload)
+    if (legacy.ok) return legacy
+    return { ok: false, error: friendlyAiError(legacy.error || viaServer.error) }
+  }
+
   async function runTranslate() {
     const d = state.detail
     if (!d || !d.readme || d.translating || d.translation) return
@@ -358,7 +380,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const cacheKey = d.item.name + "@" + (d.item.version || "")
     d.translating = true
     redraw()
-    const res = await runOp(Process, "ai", {
+    const res = await callAi({
       task: "translate",
       name: d.item.name,
       version: d.item.version,
@@ -388,7 +410,7 @@ module.exports = plugin.defineWindow((ctx) => {
     d.analyzing = true
     d.aiError = ""
     redraw()
-    const res = await runOp(Process, "ai", {
+    const res = await callAi({
       task: "analyze",
       name: d.item.name,
       version: d.item.version,

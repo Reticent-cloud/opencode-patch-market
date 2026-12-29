@@ -4,7 +4,7 @@ version = "0.1.0"
 contract = "1.21"
 description = "Browse and install skills, agents and commands from npm-based and local/intranet sources into OpenCode."
 entry = "init.js"
-capabilities = ["process", "network"]
+capabilities = ["process", "network", "server-write"]
 license = "MIT"
 
 [[stores]]
