@@ -345,6 +345,7 @@ function resolveModel(prefsModel) {
     const envMatch = /^\{env:(.+)\}$/.exec(apiKey);
     if (envMatch) apiKey = process.env[envMatch[1]] || "";
     return {
+      providerKey,
       baseURL: ((p.options && p.options.baseURL) || "").replace(/\/+$/, ""),
       apiKey,
       model: m.name || modelKey || "",
@@ -364,9 +365,41 @@ function resolveModel(prefsModel) {
   return null;
 }
 
+// The desktop app stores credentials the user edits in its UI inside
+// opencode.db, not in opencode.json. Used as a fallback when the config key
+// is rejected (429/401/403), so the plugin keeps working after a plan/key
+// change made in the app.
+function dbProviderKey(providerKey) {
+  try {
+    const dbPath = path.join(os.homedir(), ".local", "share", "opencode", "opencode.db");
+    if (!fs.existsSync(dbPath)) return null;
+    const s = fs.readFileSync(dbPath, "latin1");
+    const needle = String(providerKey || "");
+    if (!needle) return null;
+    const marker = '{"type":"key","key":"';
+    let last = null;
+    let from = 0;
+    for (;;) {
+      const i = s.indexOf(needle, from);
+      if (i < 0) break;
+      const j = s.indexOf(marker, i);
+      if (j >= 0 && j - i <= 200) {
+        const start = j + marker.length;
+        const end = s.indexOf(String.fromCharCode(34), start);
+        if (end > start) last = s.slice(start, end);
+      }
+      from = i + needle.length;
+    }
+    return last;
+  } catch (e) {
+    return null;
+  }
+}
+
 async function doAi() {
   const cfg = resolveModel(args.model);
   if (!cfg || !cfg.baseURL) fail("no model configured in ~/.config/opencode/opencode.json");
+  let apiKey = cfg.apiKey;
   const readme = String(args.readme || "").slice(0, 12000);
 
   let system;
@@ -389,12 +422,12 @@ async function doAi() {
     maxTokens = 1500;
   }
 
-  async function callModel() {
+  async function callModel(key) {
     const res = await fetch(cfg.baseURL + "/chat/completions", {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        authorization: "Bearer " + cfg.apiKey,
+        authorization: "Bearer " + key,
       },
       body: JSON.stringify({
         model: cfg.model,
@@ -423,15 +456,27 @@ async function doAi() {
 
   let text;
   try {
-    text = await callModel();
+    text = await callModel(apiKey);
   } catch (e1) {
-    // Quota / rate-limit responses never succeed on an immediate retry.
-    if (e1 && (e1.status === 429 || e1.status === 402 || e1.status === 403)) {
+    // Quota / auth failures: fall back to the credential the app itself uses
+    // (edited in the desktop UI, stored in opencode.db) before giving up.
+    if (e1 && (e1.status === 429 || e1.status === 401 || e1.status === 403)) {
+      const alt = dbProviderKey(cfg.providerKey || "mimo");
+      if (alt && alt !== apiKey) {
+        try {
+          text = await callModel(alt);
+          out({ ok: true, text, note: "used app-managed credential" });
+          return;
+        } catch (eAlt) {
+          fail("模型配额已用尽或触发限流（HTTP " + (eAlt.status || e1.status) + "），请稍后重试，或换个模型再试");
+          return;
+        }
+      }
       fail("模型配额已用尽或触发限流（HTTP " + e1.status + "），请稍后重试，或换个模型再试");
       return;
     }
     try {
-      text = await callModel(); // one retry for transient failures
+      text = await callModel(apiKey); // one retry for transient failures
     } catch (e2) {
       fail("model call failed: " + ((e2 && e2.message) || String(e2)));
       return;
