@@ -1,0 +1,12 @@
+id = "opencode-market"
+name = "插件市场"
+version = "0.1.0"
+contract = "1.21"
+description = "Browse and install skills, agents and commands from npm-based and local/intranet sources into OpenCode."
+entry = "init.js"
+capabilities = ["process", "network"]
+license = "MIT"
+
+[[stores]]
+name = "prefs"
+scope = "global"

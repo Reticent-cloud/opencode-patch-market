@@ -1,0 +1,25 @@
+{
+  "name": "opencode-market",
+  "version": "0.1.0",
+  "description": "OpenCode Desktop marketplace panel: browse and install skills, agents and commands from npm-based and local/intranet sources.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.js",
+    "./gui-experimental": "./gui/plugin.toml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "gui",
+    "README.md"
+  ],
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "marketplace",
+    "skills",
+    "agents",
+    "desktop"
+  ],
+  "license": "MIT"
+}

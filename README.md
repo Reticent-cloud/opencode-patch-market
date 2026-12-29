@@ -1,0 +1,70 @@
+# opencode-market（插件市场）
+
+OpenCode Desktop 的市场面板：在侧边栏里浏览、搜索并一键安装 **技能（skills）/ 专家（agents）/ 命令（commands）**，无需访问 GitHub 或 skills.sh——市场货源走 npm 源（国内可直连，支持 npmmirror），也支持本地目录、Gitee 和内网 Git 仓库。
+
+## 功能
+
+- **发现**：搜索 npm 上的 opencode 技能/专家/命令/插件包（按类别筛选），查看详情（README），一键安装
+- **详情页 AI 能力**（使用你在 `opencode.json` 里配置的模型，如 MiMo）：
+  - **自动翻译**：README 打开即自动翻译成中文，可随时切回原文
+  - **AI 解析**：一键生成分析报告（一句话总结 / 它做什么 / 主要功能 / 安全提示 / 适用场景 / 安装建议）
+  - 结果缓存（最近 15 条），重复查看不再重复调用模型
+- **已安装**：查看通过本面板安装的内容，一键卸载（按安装清单精确删除文件）
+- **本地 / 内网**：粘贴本地目录或 git 地址（Gitee、内网 Git 均可），预览组件后安装
+- 安装范围可选 **全局**（`~/.config/opencode/`）或 **当前项目**（`.opencode/`）
+- 命令面板提供 `Market: open panel` / `Market: search packages`
+
+## 安装的组件识别规则
+
+扫描来源目录（最深 5 层）：
+
+| 类型 | 识别方式 | 安装位置 |
+|---|---|---|
+| 技能 | 目录含 `SKILL.md` | `<目标>/skill/<目录名>/` |
+| 专家 | `agent/` 或 `agents/` 下的 `.md` | `<目标>/agent/<文件>.md` |
+| 命令 | `command/` 或 `commands/` 下的 `.md` | `<目标>/command/<文件>.md` |
+| 插件 | 目录含 `plugin.toml` | `<目标>/plugins/<目录名>/` |
+
+同时识别 `.opencode/`、`.claude/` 约定目录。安装记录在 `<目标>/.opencode-market/manifest.json`，卸载时按清单删除。
+
+> 插件类型的包只会复制到 `plugins/` 目录，需要手动把路径加入 `opencode.json` 的 `plugins` 数组才会加载。
+
+## 安装本插件
+
+**方式一：opencode CLI（推荐）**
+
+```sh
+opencode plugin add github:<owner>/opencode-market
+```
+
+**方式二：手动安装**
+
+1. 下载 ZIP（Code → Download ZIP）并解压
+2. 放到全局插件目录：`~/.config/opencode/plugins/opencode-market`
+   （Windows：`%USERPROFILE%\.config\opencode\plugins\opencode-market`）
+3. 在 `~/.config/opencode/opencode.json` 的 `plugins` 数组里加入路径：
+
+```jsonc
+{
+  "plugins": [
+    "C:/Users/you/.config/opencode/plugins/opencode-market"
+  ]
+}
+```
+
+配置保存后自动重载。在侧边栏 `+` 菜单或命令面板（`Market: open panel`）打开「插件市场」。
+
+> 零依赖：不需要 `npm install`，解压即用。
+
+## 需求
+
+- OpenCode Desktop（Rust 桌面端，GUI 插件 API contract 1.21+）
+- `node` 在 PATH 上（安装器用它做文件操作和 AI 调用）
+- `npm`（从 npm 源安装时）；`git`（从 git 地址安装时）
+- AI 总结/翻译功能使用 `opencode.json` 中已配置的模型，无需额外配置
+
+## 说明
+
+- 市场搜索默认走 `https://registry.npmmirror.com`，可在插件 Store 的 `prefs.registry` 修改
+- AI 翻译/解析走 `opencode.json` 中配置的模型（`prefs.aiModel` 可指定 `provider/model`，默认取配置里的默认模型）；每看一个新包会调用一次翻译，注意 token 消耗
+- 技能/专家是文本指令，安装第三方内容前建议先跑一次「AI 解析」看安全提示
