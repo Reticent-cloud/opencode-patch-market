@@ -408,7 +408,11 @@ async function doAi() {
       signal: AbortSignal.timeout(120000),
     });
     const body = await res.text();
-    if (!res.ok) throw new Error("HTTP " + (res.status || "") + " " + body.slice(0, 300));
+    if (!res.ok) {
+      const err = new Error("HTTP " + (res.status || "") + " " + body.slice(0, 300));
+      err.status = res.status;
+      throw err;
+    }
     let data;
     try { data = JSON.parse(body); } catch (e) { throw new Error("bad model response: " + body.slice(0, 200)); }
     const msg = data && data.choices && data.choices[0] && data.choices[0].message;
@@ -421,6 +425,11 @@ async function doAi() {
   try {
     text = await callModel();
   } catch (e1) {
+    // Quota / rate-limit responses never succeed on an immediate retry.
+    if (e1 && (e1.status === 429 || e1.status === 402 || e1.status === 403)) {
+      fail("模型配额已用尽或触发限流（HTTP " + e1.status + "），请稍后重试，或换个模型再试");
+      return;
+    }
     try {
       text = await callModel(); // one retry for transient failures
     } catch (e2) {
