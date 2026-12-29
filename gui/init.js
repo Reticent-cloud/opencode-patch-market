@@ -311,7 +311,7 @@ module.exports = plugin.defineWindow((ctx) => {
       readme: "",
       translation: "",
       analysis: "",
-      lang: "zh",
+      lang: "orig",
       loading: true,
       translating: false,
       analyzing: false,
@@ -338,7 +338,7 @@ module.exports = plugin.defineWindow((ctx) => {
         const cached = cacheGet(item.name + "@" + (item.version || ""))
         state.detail.translation = cached.zh || ""
         state.detail.analysis = cached.analysis || ""
-        if (prefs.Get().autoTranslate !== false && state.detail.readme && !state.detail.translation) {
+        if (prefs.Get().autoTranslate === true && state.detail.readme && !state.detail.translation) {
           task.spawn(() => runTranslate())
         }
       } else {
@@ -641,7 +641,7 @@ module.exports = plugin.defineWindow((ctx) => {
           (state.detail.aiError || "") +
           (state.detail.error || "")
         : "",
-      prefs.Get().autoTranslate !== false ? "at" : "AT",
+      prefs.Get().autoTranslate === true ? "at" : "AT",
       prefs.Get().aiModel || "",
       scroll.key + ":" + Math.round(scroll.fy * 100) + ":" + (scroll.maxY > 0 ? 1 : 0) + (scroll.hovered ? "H" : "") + (scroll.dragging ? "D" : ""),
       state.installedLoaded ? 1 : 0,
@@ -1145,6 +1145,24 @@ module.exports = plugin.defineWindow((ctx) => {
             })
         : null,
       ...(d.entry ? componentRows(view, d.entry) : []),
+      ...(d.analysis
+        ? [
+            () => ui.divider({ key: "analysis-divider" }),
+            () =>
+              ui.row({ key: "analysis-title", w: "full", gap: 6, align: "center" }, [
+                ui.icon("flask", { key: "icon", size: 14, color: "icon-weak" }),
+                ui.text(I18n.T("market.ai.title"), { key: "text", size: 12, color: "text-strong" }),
+              ]),
+            () =>
+              ui.text(I18n.T("market.ai.disclaimer"), {
+                key: "disclaimer",
+                size: 10,
+                color: "text-weak",
+                w: "full",
+              }),
+            ...markdownRows(d.analysis, "analysis-md"),
+          ]
+        : []),
       d.readme
         ? () =>
             ui.row({ key: "lang-row", w: "full", gap: 8, align: "center" }, [
@@ -1170,11 +1188,21 @@ module.exports = plugin.defineWindow((ctx) => {
               text: I18n.T("market.ai.auto"),
               size: "small",
               variant: "ghost",
-              pressed: prefs.Get().autoTranslate !== false,
+              pressed: prefs.Get().autoTranslate === true,
               help: I18n.T("market.ai.auto.help"),
               onPress: view.Handler(() => {
                 const p = prefs.Get()
-                prefs.Set(Object.assign({}, p, { autoTranslate: p.autoTranslate === false }))
+                const enabled = p.autoTranslate !== true
+                prefs.Set(Object.assign({}, p, { autoTranslate: enabled }))
+                if (
+                  enabled &&
+                  state.detail &&
+                  state.detail.readme &&
+                  !state.detail.translation
+                ) {
+                  state.detail.lang = "zh"
+                  task.spawn(() => runTranslate())
+                }
                 redraw()
               }),
             }),
@@ -1249,24 +1277,6 @@ module.exports = plugin.defineWindow((ctx) => {
                       color: "text-weak",
                     }),
                 ]),
-      ...(d.analysis
-        ? [
-            () => ui.divider({ key: "analysis-divider" }),
-            () =>
-              ui.row({ key: "analysis-title", w: "full", gap: 6, align: "center" }, [
-                ui.icon("flask", { key: "icon", size: 14, color: "icon-weak" }),
-                ui.text(I18n.T("market.ai.title"), { key: "text", size: 12, color: "text-strong" }),
-              ]),
-            () =>
-              ui.text(I18n.T("market.ai.disclaimer"), {
-                key: "disclaimer",
-                size: 10,
-                color: "text-weak",
-                w: "full",
-              }),
-            ...markdownRows(d.analysis, "analysis-md"),
-          ]
-        : []),
     ].filter(Boolean)
   }
 

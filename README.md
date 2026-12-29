@@ -6,7 +6,7 @@ OpenCode Desktop 的市场面板：在侧边栏里浏览、搜索并一键安装
 
 - **发现**：搜索 npm 上的 opencode 技能/专家/命令/插件包（按类别筛选），查看详情（README），一键安装；已装且有新版时显示**更新**按钮
 - **详情页 AI 能力**（复用 OpenCode 当前已配置的模型与凭据，可在面板底部或插件设置里选择模型）：
-  - **自动翻译**：README 打开即自动翻译成中文，可随时切回原文，右上角可开关
+  - **中文翻译**：默认显示 README 原文；可点击「中文译文」手动翻译，也可打开「自动翻译」开关在打开详情时自动翻译
   - **AI 总结**：一键生成简短介绍（一段话说明它干什么 + 主要能力 + 使用方式 + 安全提示）
   - 结果缓存（按包@版本），重复查看不再重复调用模型
 - **已安装**：查看通过本面板安装的内容，以及磁盘上手动安装的 skills（`skill/` 与 `skills/` 目录），支持组件清单、SKILL.md 查看与一键卸载
@@ -93,5 +93,5 @@ npm test        # node --test：扫描/安装/卸载/更新/冲突/路径安全/
 ## 说明
 
 - 市场搜索默认走 `https://registry.npmmirror.com`，可在插件 Store 的 `prefs.registry` 修改
-- AI 翻译/解析调用 OpenCode 服务端的 `POST /api/experimental/generate/text`（`prefs.aiModel` 可指定 `provider/model`，留空时使用 OpenCode 的默认模型；旧版宿主会回退到读取 `opencode.json` 的配置）；每看一个新包会调用一次翻译，注意 token 消耗
+- AI 翻译/解析调用 OpenCode 服务端的 `POST /api/experimental/generate/text`（`prefs.aiModel` 可指定 `provider/model`，留空时使用 OpenCode 的默认模型；旧版宿主会回退到读取 `opencode.json` 的配置）；默认不自动翻译，仅手动翻译或开启自动翻译后才会调用模型，注意 token 消耗
 - 技能/专家是文本指令，安装第三方内容前建议先跑一次「AI 解析」看安全提示
