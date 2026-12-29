@@ -1246,6 +1246,39 @@ module.exports = plugin.defineWindow((ctx) => {
     },
   })
 
+  const Models = ctx.GetService("Models")
+  const aiModelSetting = ctx.AddSetting({
+    id: "ai-model",
+    title: I18n.T("market.setting.model"),
+    description: I18n.T("market.setting.model.desc"),
+    keywords: "AI model 模型 翻译 总结 translate summarize",
+    render: (view) => {
+      const entries = Models.List() || []
+      const options = [{ value: "", label: I18n.T("market.setting.model.auto") }].concat(
+        entries.map((m) => ({
+          value: m.providerId + "/" + m.modelId,
+          label: (m.providerName ? m.providerName + " · " : "") + m.name,
+        })),
+      )
+      const current = prefs.Get().aiModel || ""
+      if (current && !options.some((o) => o.value === current)) {
+        options.push({ value: current, label: current + "（自定义）" })
+      }
+      return ui.select({
+        key: "ai-model",
+        options,
+        value: current,
+        placeholder: I18n.T("market.setting.model.auto"),
+        onChange: view.Handler((e) => {
+          const p = prefs.Get()
+          prefs.Set(Object.assign({}, p, { aiModel: e.value || "" }))
+          aiModelSetting.Refresh()
+          redraw()
+        }),
+      })
+    },
+  })
+
   ctx.Disposing.Connect(() => {
     disposed = true
     state.results = null

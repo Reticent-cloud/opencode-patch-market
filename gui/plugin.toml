@@ -10,3 +10,14 @@ license = "MIT"
 [[stores]]
 name = "prefs"
 scope = "global"
+
+[[stores]]
+name = "aiCache"
+scope = "global"
+
+[[settings_search]]
+id = "ai-model"
+page = "plugins"
+title = "AI 模型"
+description = "AI 总结与翻译使用的模型"
+keywords = "AI model 模型 翻译 总结"

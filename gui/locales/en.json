@@ -65,5 +65,8 @@
   "market.ai.fail": "AI call failed",
   "market.inst.components": "Components",
   "market.inst.back": "Back",
+  "market.setting.model": "AI model",
+  "market.setting.model.desc": "Model used for AI summary and translation (provider/model).",
+  "market.setting.model.auto": "Auto (default model)",
   "market.version": "v{{version}}"
 }

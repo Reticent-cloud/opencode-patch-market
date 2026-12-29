@@ -65,5 +65,8 @@
   "market.ai.fail": "AI 调用失败",
   "market.inst.components": "包含组件",
   "market.inst.back": "返回",
+  "market.setting.model": "AI 模型",
+  "market.setting.model.desc": "AI 总结与翻译使用的模型（provider/model）。",
+  "market.setting.model.auto": "自动（默认模型）",
   "market.version": "v{{version}}"
 }
