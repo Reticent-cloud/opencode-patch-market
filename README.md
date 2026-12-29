@@ -31,18 +31,22 @@ OpenCode Desktop 的市场面板：在侧边栏里浏览、搜索并一键安装
 
 ## 安装本插件
 
-**方式一：opencode CLI（推荐）**
+**方式一：git clone（推荐，方便后续更新）**
 
-```sh
-opencode plugin add github:<owner>/opencode-market
+```bash
+# 克隆到全局插件目录
+git clone https://gitee.com/reticentcloud/open-code-market.git ~/.config/opencode/plugins/opencode-market
+# Windows:
+# git clone https://gitee.com/reticentcloud/open-code-market.git %USERPROFILE%\.config\opencode\plugins\opencode-market
 ```
 
-**方式二：手动安装**
+**方式二：下载 ZIP**
 
-1. 下载 ZIP（Code → Download ZIP）并解压
+1. 仓库页 →「克隆/下载」→ Download ZIP，解压
 2. 放到全局插件目录：`~/.config/opencode/plugins/opencode-market`
    （Windows：`%USERPROFILE%\.config\opencode\plugins\opencode-market`）
-3. 在 `~/.config/opencode/opencode.json` 的 `plugins` 数组里加入路径：
+
+**然后**（两种方式都要）在 `~/.config/opencode/opencode.json` 的 `plugins` 数组里加入路径：
 
 ```jsonc
 {
@@ -53,6 +57,8 @@ opencode plugin add github:<owner>/opencode-market
 ```
 
 配置保存后自动重载。在侧边栏 `+` 菜单或命令面板（`Market: open panel`）打开「插件市场」。
+
+更新：进入插件目录执行 `git pull` 即可。
 
 > 零依赖：不需要 `npm install`，解压即用。
 
