@@ -88,7 +88,10 @@ module.exports = plugin.defineWindow((ctx) => {
         estimatedRowHeight: 64,
         version: version(),
         rowKey: (i) => key + ":" + i,
-        renderRow: (i) => items[i] || ui.box({ key: "empty-row", w: "full", h: 1 }),
+        // Rows are built lazily inside renderRow: the host may call it in a
+        // later pass, and a UiNode created during an earlier render cannot be
+        // reused there ("a node from an earlier render can't be reused").
+        renderRow: (i) => (typeof items[i] === "function" ? items[i]() : ui.box({ key: "empty-row", w: "full", h: 1 })),
         scrollToIndex: target === undefined ? null : target,
         onScroll: view.Handler((e) => {
           const fy = typeof e.fy === "number" ? e.fy : 0
@@ -879,50 +882,54 @@ module.exports = plugin.defineWindow((ctx) => {
   function marketList(view) {
     if (state.searching) {
       return [
-        ui.col({ key: "loading", w: "full", align: "center", pad: 20, gap: 8 }, [
-          ui.loader({ key: "loader", size: 18 }),
-          ui.text(I18n.T("market.loading"), { key: "text", size: 12, color: "text-weak" }),
-        ]),
+        () =>
+          ui.col({ key: "loading", w: "full", align: "center", pad: 20, gap: 8 }, [
+            ui.loader({ key: "loader", size: 18 }),
+            ui.text(I18n.T("market.loading"), { key: "text", size: 12, color: "text-weak" }),
+          ]),
       ]
     }
     if (state.error) {
       return [
-        ui.col({ key: "error", w: "full", pad: 14, gap: 4 }, [
-          ui.text(I18n.T("market.error"), { key: "title", size: 12, color: "text-strong" }),
-          ui.text(state.error, { key: "detail", size: 11, color: "text-weak" }),
-        ]),
+        () =>
+          ui.col({ key: "error", w: "full", pad: 14, gap: 4 }, [
+            ui.text(I18n.T("market.error"), { key: "title", size: 12, color: "text-strong" }),
+            ui.text(state.error, { key: "detail", size: 11, color: "text-weak" }),
+          ]),
       ]
     }
     if (!state.results) {
       return [
-        ui.col({ key: "empty", w: "full", align: "center", pad: 20 }, [
-          ui.text(I18n.T("market.empty"), {
-            key: "text",
-            size: 12,
-            color: "text-weak",
-            textAlign: "center",
-          }),
-        ]),
+        () =>
+          ui.col({ key: "empty", w: "full", align: "center", pad: 20 }, [
+            ui.text(I18n.T("market.empty"), {
+              key: "text",
+              size: 12,
+              color: "text-weak",
+              textAlign: "center",
+            }),
+          ]),
       ]
     }
     const items = sortedItems()
     if (!items.length) {
       return [
-        ui.col({ key: "nores", w: "full", align: "center", pad: 20 }, [
-          ui.text(I18n.T("market.empty.results"), {
-            key: "text",
-            size: 12,
-            color: "text-weak",
-            textAlign: "center",
-          }),
-        ]),
+        () =>
+          ui.col({ key: "nores", w: "full", align: "center", pad: 20 }, [
+            ui.text(I18n.T("market.empty.results"), {
+              key: "text",
+              size: 12,
+              color: "text-weak",
+              textAlign: "center",
+            }),
+          ]),
       ]
     }
-    return items.map((item) => marketRow(view, item))
+    return items.map((item) => () => marketRow(view, item))
   }
 
   function markdownRows(text, keyBase) {
-    return splitMarkdownChunks(text, 700, 2400).map((source, i) =>
+    return splitMarkdownChunks(text, 700, 2400).map((source, i) => () =>
       ui.markdown({ key: keyBase + "-" + i, source, size: "small", w: "full" }),
     )
   }
@@ -930,25 +937,27 @@ module.exports = plugin.defineWindow((ctx) => {
   function componentRows(view, entry) {
     const groups = entryGroups(entry)
     const rows = [
-      ui.divider({ key: "components-divider" }),
-      ui.row({ key: "components-title", w: "full", gap: 6, align: "center" }, [
-        ui.icon("bullet-list", { key: "icon", size: 14, color: "icon-weak" }),
-        ui.text(
-          I18n.T("market.inst.components") + " (" + (entry.files || []).length + ")",
-          { key: "text", size: 12, color: "text-strong" },
-        ),
-      ]),
+      () => ui.divider({ key: "components-divider" }),
+      () =>
+        ui.row({ key: "components-title", w: "full", gap: 6, align: "center" }, [
+          ui.icon("bullet-list", { key: "icon", size: 14, color: "icon-weak" }),
+          ui.text(
+            I18n.T("market.inst.components") + " (" + (entry.files || []).length + ")",
+            { key: "text", size: 12, color: "text-strong" },
+          ),
+        ]),
     ]
     for (const type of Object.keys(groups)) {
       rows.push(
-        ui.text(I18n.T("market.types." + type), {
-          key: "grp-title-" + type,
-          size: 11,
-          color: "text-weak",
-        }),
+        () =>
+          ui.text(I18n.T("market.types." + type), {
+            key: "grp-title-" + type,
+            size: 11,
+            color: "text-weak",
+          }),
       )
       for (const comp of groups[type]) {
-        rows.push(
+        rows.push(() =>
           ui.row(
             {
               key: "comp-" + comp.rel,
@@ -1000,7 +1009,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const d = state.detail
     const item = d.item
     return [
-      ui.row({ key: "detail-head", w: "full", gap: 8, align: "center" }, [
+      () => ui.row({ key: "detail-head", w: "full", gap: 8, align: "center" }, [
         ui.iconButton({
           key: "back",
           icon: "outline-arrow-left",
@@ -1034,17 +1043,18 @@ module.exports = plugin.defineWindow((ctx) => {
             })
           : null,
       ].filter(Boolean)),
-      ui.row({ key: "detail-tags", w: "full", gap: 4 }, typePills((item.categories || []).slice(0, 3))),
-      ui.text(item.description || "", { key: "desc", size: 12, color: "text-weak", w: "full" }),
+      () => ui.row({ key: "detail-tags", w: "full", gap: 4 }, typePills((item.categories || []).slice(0, 3))),
+      () => ui.text(item.description || "", { key: "desc", size: 12, color: "text-weak", w: "full" }),
       d.error
-        ? ui.text(I18n.T("market.error") + ": " + d.error, {
-            key: "detail-error",
-            size: 11,
-            color: "status-warning",
-            w: "full",
-          })
+        ? () =>
+            ui.text(I18n.T("market.error") + ": " + d.error, {
+              key: "detail-error",
+              size: 11,
+              color: "status-warning",
+              w: "full",
+            })
         : null,
-      ui.row({ key: "detail-actions", w: "full", gap: 8, align: "center" }, [
+      () => ui.row({ key: "detail-actions", w: "full", gap: 8, align: "center" }, [
         updateAvailable(item)
           ? ui.button({
               key: "update",
@@ -1102,16 +1112,18 @@ module.exports = plugin.defineWindow((ctx) => {
         }),
       ].filter(Boolean)),
       d.aiError
-        ? ui.text(I18n.T("market.ai.fail") + ": " + d.aiError, {
-            key: "ai-error",
-            size: 11,
-            color: "status-warning",
-            w: "full",
-          })
+        ? () =>
+            ui.text(I18n.T("market.ai.fail") + ": " + d.aiError, {
+              key: "ai-error",
+              size: 11,
+              color: "status-warning",
+              w: "full",
+            })
         : null,
       ...(d.entry ? componentRows(view, d.entry) : []),
       d.readme
-        ? ui.row({ key: "lang-row", w: "full", gap: 8, align: "center" }, [
+        ? () =>
+            ui.row({ key: "lang-row", w: "full", gap: 8, align: "center" }, [
             ui.segmented({
               key: "lang",
               items: [
@@ -1144,83 +1156,90 @@ module.exports = plugin.defineWindow((ctx) => {
             }),
           ].filter(Boolean))
         : null,
-      ui.divider({ key: "divider" }),
+      () => ui.divider({ key: "divider" }),
       ...(d.sub
         ? d.sub.loading
           ? [
-              ui.col({ key: "sub-loading", w: "full", align: "center", pad: 16, gap: 8 }, [
-                ui.loader({ key: "loader", size: 16 }),
-                ui.text(I18n.T("market.loading"), { key: "text", size: 12, color: "text-weak" }),
-              ]),
+              () =>
+                ui.col({ key: "sub-loading", w: "full", align: "center", pad: 16, gap: 8 }, [
+                  ui.loader({ key: "loader", size: 16 }),
+                  ui.text(I18n.T("market.loading"), { key: "text", size: 12, color: "text-weak" }),
+                ]),
             ]
           : [
-              ui.row({ key: "sub-head", w: "full", gap: 8, align: "center" }, [
-                ui.iconButton({
-                  key: "sub-back",
-                  icon: "outline-arrow-left",
-                  variant: "ghost",
-                  size: "small",
-                  label: I18n.T("market.inst.back"),
-                  onPress: view.Handler(() => {
-                    if (state.detail) state.detail.sub = null
-                    redraw()
+              () =>
+                ui.row({ key: "sub-head", w: "full", gap: 8, align: "center" }, [
+                  ui.iconButton({
+                    key: "sub-back",
+                    icon: "outline-arrow-left",
+                    variant: "ghost",
+                    size: "small",
+                    label: I18n.T("market.inst.back"),
+                    onPress: view.Handler(() => {
+                      if (state.detail) state.detail.sub = null
+                      redraw()
+                    }),
                   }),
-                }),
-                ui.text(d.sub.name, {
-                  key: "sub-name",
-                  size: 12,
-                  color: "text-strong",
-                  grow: 1,
-                  minW: 0,
-                  truncate: true,
-                }),
-              ]),
+                  ui.text(d.sub.name, {
+                    key: "sub-name",
+                    size: 12,
+                    color: "text-strong",
+                    grow: 1,
+                    minW: 0,
+                    truncate: true,
+                  }),
+                ]),
               ...(d.sub.error
                 ? [
-                    ui.text(d.sub.error, {
-                      key: "sub-error",
-                      size: 11,
-                      color: "status-warning",
-                      w: "full",
-                    }),
+                    () =>
+                      ui.text(d.sub.error, {
+                        key: "sub-error",
+                        size: 11,
+                        color: "status-warning",
+                        w: "full",
+                      }),
                   ]
                 : markdownRows(d.sub.content, "sub-md")),
             ]
         : d.loading
           ? [
-              ui.col({ key: "readme-loading", w: "full", align: "center", pad: 16, gap: 8 }, [
-                ui.loader({ key: "loader", size: 16 }),
-                ui.text(I18n.T("market.readme.loading"), {
-                  key: "text",
-                  size: 12,
-                  color: "text-weak",
-                }),
-              ]),
+              () =>
+                ui.col({ key: "readme-loading", w: "full", align: "center", pad: 16, gap: 8 }, [
+                  ui.loader({ key: "loader", size: 16 }),
+                  ui.text(I18n.T("market.readme.loading"), {
+                    key: "text",
+                    size: 12,
+                    color: "text-weak",
+                  }),
+                ]),
             ]
           : d.lang === "zh" && d.translation
             ? markdownRows(d.translation, "readme")
             : d.readme
               ? markdownRows(d.readme, "readme")
               : [
-                  ui.text(I18n.T("market.readme.empty"), {
-                    key: "readme-empty",
-                    size: 12,
-                    color: "text-weak",
-                  }),
+                  () =>
+                    ui.text(I18n.T("market.readme.empty"), {
+                      key: "readme-empty",
+                      size: 12,
+                      color: "text-weak",
+                    }),
                 ]),
       ...(d.analysis
         ? [
-            ui.divider({ key: "analysis-divider" }),
-            ui.row({ key: "analysis-title", w: "full", gap: 6, align: "center" }, [
-              ui.icon("flask", { key: "icon", size: 14, color: "icon-weak" }),
-              ui.text(I18n.T("market.ai.title"), { key: "text", size: 12, color: "text-strong" }),
-            ]),
-            ui.text(I18n.T("market.ai.disclaimer"), {
-              key: "disclaimer",
-              size: 10,
-              color: "text-weak",
-              w: "full",
-            }),
+            () => ui.divider({ key: "analysis-divider" }),
+            () =>
+              ui.row({ key: "analysis-title", w: "full", gap: 6, align: "center" }, [
+                ui.icon("flask", { key: "icon", size: 14, color: "icon-weak" }),
+                ui.text(I18n.T("market.ai.title"), { key: "text", size: 12, color: "text-strong" }),
+              ]),
+            () =>
+              ui.text(I18n.T("market.ai.disclaimer"), {
+                key: "disclaimer",
+                size: 10,
+                color: "text-weak",
+                w: "full",
+              }),
             ...markdownRows(d.analysis, "analysis-md"),
           ]
         : []),
@@ -1230,26 +1249,28 @@ module.exports = plugin.defineWindow((ctx) => {
   function installedBody(view) {
     if (!state.installedLoaded) {
       return [
-        ui.col({ key: "loading", w: "full", align: "center", pad: 20, gap: 8 }, [
-          ui.loader({ key: "loader", size: 18 }),
-          ui.text(I18n.T("market.loading"), { key: "text", size: 12, color: "text-weak" }),
-        ]),
+        () =>
+          ui.col({ key: "loading", w: "full", align: "center", pad: 20, gap: 8 }, [
+            ui.loader({ key: "loader", size: 18 }),
+            ui.text(I18n.T("market.loading"), { key: "text", size: 12, color: "text-weak" }),
+          ]),
       ]
     }
     if (!state.installed.length) {
       return [
-        ui.col({ key: "empty", w: "full", align: "center", pad: 20 }, [
-          ui.icon("download", { key: "icon", size: 24, color: "icon-weak" }),
-          ui.text(I18n.T("market.empty.installed"), {
-            key: "text",
-            size: 12,
-            color: "text-weak",
-            textAlign: "center",
-          }),
-        ]),
+        () =>
+          ui.col({ key: "empty", w: "full", align: "center", pad: 20 }, [
+            ui.icon("download", { key: "icon", size: 24, color: "icon-weak" }),
+            ui.text(I18n.T("market.empty.installed"), {
+              key: "text",
+              size: 12,
+              color: "text-weak",
+              textAlign: "center",
+            }),
+          ]),
       ]
     }
-    return state.installed.map((entry) =>
+    return state.installed.map((entry) => () =>
       ui.row(
         {
           key: "inst-" + entry.id,
@@ -1323,67 +1344,72 @@ module.exports = plugin.defineWindow((ctx) => {
   function localBody(view) {
     return [
       state.error
-        ? ui.text(I18n.T("market.error") + ": " + state.error, {
-            key: "local-error",
-            size: 11,
-            color: "status-warning",
-            w: "full",
-          })
+        ? () =>
+            ui.text(I18n.T("market.error") + ": " + state.error, {
+              key: "local-error",
+              size: 11,
+              color: "status-warning",
+              w: "full",
+            })
         : null,
-      ui.text(I18n.T("market.local.hint"), { key: "hint", size: 12, color: "text-weak", w: "full" }),
-      ui.field({
-        key: "local",
-        editor: localEditor,
-        icon: "folder",
-        clearable: true,
-        w: "full",
-        label: I18n.T("market.tab.local"),
-        placeholder: I18n.T("market.local.placeholder"),
-      }),
-      ui.row({ key: "actions", w: "full", gap: 8 }, [
-        ui.button({
-          key: "scan",
-          text: I18n.T("market.local.scan"),
-          icon: "magnifying-glass",
-          size: "small",
-          variant: "ghost",
-          loading: state.localBusy,
-          onPress: view.Handler(() => {
-            task.spawn(() => localScan())
-          }),
+      () =>
+        ui.text(I18n.T("market.local.hint"), { key: "hint", size: 12, color: "text-weak", w: "full" }),
+      () =>
+        ui.field({
+          key: "local",
+          editor: localEditor,
+          icon: "folder",
+          clearable: true,
+          w: "full",
+          label: I18n.T("market.tab.local"),
+          placeholder: I18n.T("market.local.placeholder"),
         }),
-        ui.button({
-          key: "install",
-          text: I18n.T("market.local.install"),
-          icon: "download",
-          size: "small",
-          variant: "contrast",
-          loading: state.busy !== "",
-          onPress: view.Handler(() => {
-            task.spawn(() => localInstall())
+      () =>
+        ui.row({ key: "actions", w: "full", gap: 8 }, [
+          ui.button({
+            key: "scan",
+            text: I18n.T("market.local.scan"),
+            icon: "magnifying-glass",
+            size: "small",
+            variant: "ghost",
+            loading: state.localBusy,
+            onPress: view.Handler(() => {
+              task.spawn(() => localScan())
+            }),
           }),
-        }),
-      ]),
+          ui.button({
+            key: "install",
+            text: I18n.T("market.local.install"),
+            icon: "download",
+            size: "small",
+            variant: "contrast",
+            loading: state.busy !== "",
+            onPress: view.Handler(() => {
+              task.spawn(() => localInstall())
+            }),
+          }),
+        ]),
       state.localPreview
-        ? state.localPreview.length
-          ? ui.col({ key: "preview", w: "full", gap: 4 }, [
-              ui.text(I18n.T("market.local.components") + " (" + state.localPreview.length + ")", {
-                key: "preview-title",
-                size: 12,
-                color: "text-strong",
-              }),
-              ...state.localPreview.map((c) =>
-                ui.row({ key: "c-" + c.type + "-" + c.name, w: "full", gap: 6, align: "center" }, [
-                  ui.pill({
-                    key: "pill",
-                    text: I18n.T("market.types." + c.type),
-                    icon: c.type === "skill" ? "post-skill" : c.type === "agent" ? "models" : c.type === "command" ? "terminal" : "extensions",
+        ? () =>
+            state.localPreview.length
+              ? ui.col({ key: "preview", w: "full", gap: 4 }, [
+                  ui.text(I18n.T("market.local.components") + " (" + state.localPreview.length + ")", {
+                    key: "preview-title",
+                    size: 12,
+                    color: "text-strong",
                   }),
-                  ui.text(c.name, { key: "name", size: 12, color: "text-base", grow: 1, minW: 0, truncate: true }),
-                ]),
-              ),
-            ])
-          : ui.text(I18n.T("market.local.nothing"), { key: "nothing", size: 12, color: "text-weak", w: "full" })
+                  ...state.localPreview.map((c) =>
+                    ui.row({ key: "c-" + c.type + "-" + c.name, w: "full", gap: 6, align: "center" }, [
+                      ui.pill({
+                        key: "pill",
+                        text: I18n.T("market.types." + c.type),
+                        icon: c.type === "skill" ? "post-skill" : c.type === "agent" ? "models" : c.type === "command" ? "terminal" : "extensions",
+                      }),
+                      ui.text(c.name, { key: "name", size: 12, color: "text-base", grow: 1, minW: 0, truncate: true }),
+                    ]),
+                  ),
+                ])
+              : ui.text(I18n.T("market.local.nothing"), { key: "nothing", size: 12, color: "text-weak", w: "full" })
         : null,
     ].filter(Boolean)
   }
