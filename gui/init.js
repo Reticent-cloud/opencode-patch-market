@@ -38,6 +38,23 @@ module.exports = plugin.defineWindow((ctx) => {
   const searchEditor = ctx.CreateEditor("")
   const localEditor = ctx.CreateEditor("")
 
+  // Auto-search state: the field has no per-keystroke callback, so poll the
+  // editor and search once typing pauses (debounced).
+  let disposed = false
+  const searchPoll = { pending: "", since: 0, lastRun: "" }
+
+  function pollSearch() {
+    if (disposed) return
+    const text = (searchEditor.Text() || "").trim()
+    if (text !== searchPoll.pending) {
+      searchPoll.pending = text
+      searchPoll.since = Date.now()
+    } else if (text !== searchPoll.lastRun && Date.now() - searchPoll.since >= 600) {
+      task.spawn(() => runSearch())
+    }
+    task.delay(0.3, pollSearch)
+  }
+
   const state = {
     tab: "market",
     category: "all",
@@ -101,6 +118,7 @@ module.exports = plugin.defineWindow((ctx) => {
   // ---- data loading ----------------------------------------------------------
 
   async function runSearch() {
+    searchPoll.lastRun = (searchEditor.Text() || "").trim()
     const query = searchEditor.Text().trim() || "opencode skill agent"
     state.searching = true
     state.error = ""
@@ -1112,6 +1130,7 @@ module.exports = plugin.defineWindow((ctx) => {
   })
 
   ctx.Disposing.Connect(() => {
+    disposed = true
     state.results = null
     state.detail = null
   })
@@ -1121,4 +1140,5 @@ module.exports = plugin.defineWindow((ctx) => {
     await refreshInstalled()
     await runSearch()
   })
+  task.delay(0.3, pollSearch)
 })
