@@ -1085,7 +1085,7 @@ module.exports = plugin.defineWindow((ctx) => {
     icon: "extensions",
     order: 55,
     width: 380,
-    launcher: true,
+    launcher: false,
     fallback: true,
     mobile: { title: I18n.T("market.title"), order: 60, kind: "menu", icon: "extensions" },
     render: (view, props) => {
@@ -1108,18 +1108,10 @@ module.exports = plugin.defineWindow((ctx) => {
   })
 
   ctx.AddCommand({
-    id: "open",
-    title: "Market: open panel",
-    description: I18n.T("market.description"),
-    keywords: "market skill agent install marketplace 市场 技能 专家 安装",
-    run: () => openPanel(""),
-  })
-
-  ctx.AddCommand({
     id: "search",
-    title: "Market: search packages",
+    title: "插件市场：搜索安装包",
     description: I18n.T("market.search.hint"),
-    keywords: "search npm find 查找 搜索",
+    keywords: "search npm find 查找 搜索 market skill agent install marketplace 市场 技能 专家 安装",
     run: (input) => {
       if (input) searchEditor.SetText(input)
       state.tab = "market"
