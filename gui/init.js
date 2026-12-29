@@ -296,7 +296,7 @@ module.exports = plugin.defineWindow((ctx) => {
     for (const rel of entry.files || []) {
       const norm = String(rel).replace(/\\/g, "/")
       const seg = norm.split("/")
-      const head = seg[0] === "plugins" ? "plugin" : seg[0]
+      const head = seg[0] === "plugins" ? "plugin" : seg[0] === "skills" ? "skill" : seg[0]
       const name = seg.slice(1).join("/") || norm
       if (!groups[head]) groups[head] = []
       groups[head].push({ name, rel: norm })

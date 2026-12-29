@@ -154,7 +154,7 @@ function ownFiles(targetRoot, id) {
 
 // ---- path safety -------------------------------------------------------------
 
-const COMPONENT_ROOTS = ["skill/", "agent/", "command/", "plugins/"];
+const COMPONENT_ROOTS = ["skill/", "skills/", "agent/", "command/", "plugins/"];
 
 // Resolves rel inside targetRoot and refuses to escape it, for every
 // operation that touches manifest-supplied paths (read/uninstall).
@@ -169,6 +169,35 @@ function resolveInside(targetRoot, rel) {
     fail("path escapes target: " + norm);
   }
   return full;
+}
+
+// Components present on disk that were not installed through this panel (for
+// example skills copied in from GitHub, or installed by another tool). The
+// Installed tab shows them too, so manually installed skills are visible.
+// OpenCode discovers skills in both 'skill/' and 'skills/'; support both.
+function listDiskSkills(targetRoot) {
+  const comps = [];
+  const seen = new Set();
+  for (const dirName of ["skill", "skills"]) {
+    const base = path.join(targetRoot, dirName);
+    let entries = [];
+    try { entries = fs.readdirSync(base, { withFileTypes: true }); } catch (e) { continue; }
+    for (const e of entries) {
+      if (!e.isDirectory() || seen.has(e.name)) continue;
+      const full = path.join(base, e.name);
+      if (!fs.existsSync(path.join(full, "SKILL.md"))) continue;
+      seen.add(e.name);
+      let mtime = Date.now();
+      try { mtime = fs.statSync(full).mtimeMs || mtime; } catch (err) {}
+      comps.push({
+        type: "skill",
+        name: e.name,
+        rel: dirName + "/" + e.name,
+        installedAt: Math.floor(mtime),
+      });
+    }
+  }
+  return comps;
 }
 
 // ---- sources -----------------------------------------------------------------
@@ -284,19 +313,48 @@ function doUninstall() {
   const targetRoot = resolveTarget();
   const manifest = readManifest(targetRoot);
   const entry = manifest.find((e) => e.id === args.id);
-  if (!entry) fail("not found in manifest: " + args.id);
+  let localRel = null;
+  if (!entry && typeof args.id === "string" && args.id.indexOf("local:") === 0) {
+    const rel = args.id.slice("local:".length);
+    if (listDiskSkills(targetRoot).some((c) => c.rel === rel)) localRel = rel;
+  }
+  if (!entry && !localRel) fail("not found in manifest: " + args.id);
   const removed = [];
-  for (const rel of entry.files || []) {
+  for (const rel of entry ? (entry.files || []) : [localRel]) {
     const full = resolveInside(targetRoot, rel);
     fs.rmSync(full, { recursive: true, force: true });
     removed.push(String(rel).replace(/\\/g, "/"));
   }
-  writeManifest(targetRoot, manifest.filter((e) => e.id !== args.id));
+  if (entry) writeManifest(targetRoot, manifest.filter((e) => e.id !== args.id));
   out({ ok: true, removed });
 }
 
 function doList() {
-  out({ ok: true, entries: readManifest(resolveTarget()) });
+  const targetRoot = resolveTarget();
+  const manifest = readManifest(targetRoot);
+  const covered = new Set();
+  const coveredNames = new Set();
+  for (const e of manifest) {
+    for (const rel of e.files || []) {
+      const norm = String(rel).replace(/\\/g, "/");
+      covered.add(norm);
+      const parts = norm.split("/");
+      if ((parts[0] === "skill" || parts[0] === "skills") && parts.length >= 2) coveredNames.add(parts[1]);
+    }
+  }
+  const local = listDiskSkills(targetRoot)
+    .filter((c) => !covered.has(c.rel) && !coveredNames.has(c.name))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.rel.localeCompare(b.rel))
+    .map((c) => ({
+      id: "local:" + c.rel,
+      name: c.name,
+      version: "",
+      source: "local:" + c.rel,
+      types: [c.type],
+      files: [c.rel],
+      installedAt: c.installedAt,
+    }));
+  out({ ok: true, entries: manifest.concat(local) });
 }
 
 function doReadFile() {

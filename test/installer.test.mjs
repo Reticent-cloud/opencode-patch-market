@@ -80,6 +80,55 @@ test("install -> list -> files on disk -> uninstall roundtrip", async () => {
   assert.equal(list2.entries.length, 0)
 })
 
+test("list discovers manually installed skills in skills/ without duplicating manifest entries", async () => {
+  const fx = makeFixture()
+  fs.mkdirSync(path.join(fx.target, "skills", "manual-skill"), { recursive: true })
+  fs.writeFileSync(
+    path.join(fx.target, "skills", "manual-skill", "SKILL.md"),
+    "---\nname: manual-skill\n---\n# Manual\n",
+  )
+  // A manifest skill mirrored under skills/ must not produce a duplicate row.
+  fs.mkdirSync(path.join(fx.target, "skills", "hello-skill"), { recursive: true })
+  fs.writeFileSync(path.join(fx.target, "skills", "hello-skill", "SKILL.md"), "---\nname: hello-skill\n---\n")
+  await runOp(Process, "install", installPayload(fx))
+  const list = await runOp(Process, "list", { targetRoot: fx.target })
+  assert.equal(list.ok, true)
+  assert.equal(list.entries.length, 2)
+  const manual = list.entries.find((e) => e.name === "manual-skill")
+  assert.ok(manual)
+  assert.equal(manual.id, "local:skills/manual-skill")
+  assert.equal(manual.source, "local:skills/manual-skill")
+  assert.deepEqual(manual.types, ["skill"])
+  assert.deepEqual(manual.files, ["skills/manual-skill"])
+  const manifestEntry = list.entries.find((e) => e.id === "dir:test")
+  assert.ok(manifestEntry)
+  assert.ok(manifestEntry.files.includes("skill/hello-skill"))
+  assert.ok(!list.entries.some((e) => e.id === "local:skill/hello-skill"))
+})
+
+test("manual skill supports read-file and safe uninstall", async () => {
+  const fx = makeFixture()
+  const skillDir = path.join(fx.target, "skills", "manual-skill")
+  fs.mkdirSync(skillDir, { recursive: true })
+  fs.writeFileSync(path.join(skillDir, "SKILL.md"), "---\nname: manual-skill\n---\n# Manual\n")
+  const list = await runOp(Process, "list", { targetRoot: fx.target })
+  const manual = list.entries.find((e) => e.name === "manual-skill")
+  assert.ok(manual)
+
+  const read = await runOp(Process, "read-file", { targetRoot: fx.target, rel: manual.files[0] })
+  assert.equal(read.ok, true)
+  assert.match(read.content, /Manual/)
+
+  const bad = await runOp(Process, "uninstall", { targetRoot: fx.target, id: "local:../victim" })
+  assert.equal(bad.ok, false)
+
+  const un = await runOp(Process, "uninstall", { targetRoot: fx.target, id: manual.id })
+  assert.equal(un.ok, true)
+  assert.ok(!fs.existsSync(skillDir))
+  const list2 = await runOp(Process, "list", { targetRoot: fx.target })
+  assert.equal(list2.entries.length, 0)
+})
+
 test("same id reinstall replaces the entry (update in place)", async () => {
   const fx = makeFixture()
   await runOp(Process, "install", installPayload(fx))
