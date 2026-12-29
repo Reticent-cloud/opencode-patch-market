@@ -41,6 +41,7 @@ module.exports = plugin.defineWindow((ctx) => {
   // Auto-search state: the field has no per-keystroke callback, so poll the
   // editor and search once typing pauses (debounced).
   let disposed = false
+  let detailSeq = 0
   const searchPoll = { pending: "", since: 0, lastRun: "" }
 
   function pollSearch() {
@@ -96,7 +97,7 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   function isInstalled(name) {
-    return state.installed.some((e) => e.name === name || e.id === "npm:" + name || e.id.startsWith("npm:" + name + "@"))
+    return !!findInstalled(name)
   }
 
   // ---- AI cache --------------------------------------------------------------
@@ -119,7 +120,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
   async function runSearch() {
     searchPoll.lastRun = (searchEditor.Text() || "").trim()
-    const query = searchEditor.Text().trim() || "opencode skill agent"
+    const query = searchEditor.Text().trim()
     state.searching = true
     state.error = ""
     redraw()
@@ -134,6 +135,7 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   async function openDetail(item, entry) {
+    const seq = ++detailSeq
     state.detail = {
       item,
       entry: entry || null,
@@ -146,15 +148,15 @@ module.exports = plugin.defineWindow((ctx) => {
       translating: false,
       analyzing: false,
       aiError: "",
+      error: "",
     }
     redraw()
     const res = await catalog.detail(item.name)
-    if (state.detail && state.detail.item.name === item.name) {
+    if (state.detail && seq === detailSeq && state.detail.item.name === item.name) {
       state.detail.loading = false
       if (res.ok) {
         state.detail.readme = res.readme || ""
-        state.detail.latest = res.latest || item.version
-        const cached = cacheGet(item.name)
+        const cached = cacheGet(item.name + "@" + (item.version || ""))
         state.detail.translation = cached.zh || ""
         state.detail.analysis = cached.analysis || ""
         if (prefs.Get().autoTranslate !== false && state.detail.readme && !state.detail.translation) {
@@ -180,7 +182,9 @@ module.exports = plugin.defineWindow((ctx) => {
       downloads: 0,
       date: "",
       links: {
-        npm: "https://www.npmjs.com/package/" + entry.name,
+        npm: entry.source && String(entry.source).indexOf("npm:") === 0
+          ? "https://www.npmjs.com/package/" + entry.name
+          : "",
         homepage: "",
         repository: "",
       },
@@ -222,6 +226,8 @@ module.exports = plugin.defineWindow((ctx) => {
   async function runTranslate() {
     const d = state.detail
     if (!d || !d.readme || d.translating || d.translation) return
+    const seq = detailSeq
+    const cacheKey = d.item.name + "@" + (d.item.version || "")
     d.translating = true
     redraw()
     const res = await runOp(Process, "ai", {
@@ -233,12 +239,12 @@ module.exports = plugin.defineWindow((ctx) => {
       readme: d.readme,
       model: prefs.Get().aiModel || "",
     })
-    if (state.detail && state.detail.item.name === d.item.name) {
+    if (state.detail && seq === detailSeq) {
       state.detail.translating = false
       if (res.ok && res.text) {
         state.detail.translation = res.text
         state.detail.lang = "zh"
-        cacheSet(d.item.name, { zh: res.text })
+        cacheSet(cacheKey, { zh: res.text })
       } else {
         Toast.Error(I18n.T("market.ai.fail"), res.error || "")
       }
@@ -249,6 +255,8 @@ module.exports = plugin.defineWindow((ctx) => {
   async function runAnalysis() {
     const d = state.detail
     if (!d || d.analyzing) return
+    const seq = detailSeq
+    const cacheKey = d.item.name + "@" + (d.item.version || "")
     d.analyzing = true
     d.aiError = ""
     redraw()
@@ -258,14 +266,14 @@ module.exports = plugin.defineWindow((ctx) => {
       version: d.item.version,
       description: d.item.description,
       keywords: d.item.keywords || [],
-      readme: d.readme || d.description || "",
+      readme: d.readme || d.item.description || "",
       model: prefs.Get().aiModel || "",
     })
-    if (state.detail && state.detail.item.name === d.item.name) {
+    if (state.detail && seq === detailSeq) {
       state.detail.analyzing = false
       if (res.ok && res.text) {
         state.detail.analysis = res.text
-        cacheSet(d.item.name, { analysis: res.text })
+        cacheSet(cacheKey, { analysis: res.text })
       } else {
         state.detail.aiError = res.error || I18n.T("market.ai.fail")
         Toast.Error(I18n.T("market.ai.fail"), res.error || "")
@@ -276,14 +284,44 @@ module.exports = plugin.defineWindow((ctx) => {
 
   async function refreshInstalled() {
     const res = await runOp(Process, "list", targetPayload())
-    state.installed = res.ok ? res.entries || [] : []
+    if (!res.ok) {
+      // Keep the previous list: faking emptiness would hide installed items
+      // and make the market show "install" buttons over existing files.
+      state.installedLoaded = true
+      Toast.Error(I18n.T("market.error"), res.error || "")
+      redraw()
+      return
+    }
+    state.installed = res.entries || []
     state.installedLoaded = true
     redraw()
   }
 
   // ---- install / uninstall ---------------------------------------------------
 
+  /** Stable identity per package/source, without version (so updates replace in place). */
+  function sourceId(source, name) {
+    if (source.kind === "npm") return "npm:" + (source.pkg || name)
+    if (source.kind === "git") return "git:" + String(source.url || "").replace(/\/+$/, "")
+    return "dir:" + String(source.path || name).replace(/[\\\/]+$/, "")
+  }
+
+  function findInstalled(name) {
+    for (const e of state.installed) {
+      if (e.name === name || e.id === "npm:" + name) return e
+    }
+    return null
+  }
+
+  /** Installed version vs registry version: non-empty means an update is available. */
+  function updateAvailable(item) {
+    const entry = findInstalled(item.name)
+    if (!entry || !entry.version || !item.version) return false
+    return entry.version !== item.version
+  }
+
   async function installSource(source, sourceLabel, name, version) {
+    if (state.busy) return
     const targetLabel = I18n.T(scope() === "global" ? "market.scope.global" : "market.scope.project")
     const ok = await Dialog.ConfirmAsync({
       title: I18n.T("market.confirm.install", { target: targetLabel }),
@@ -293,13 +331,34 @@ module.exports = plugin.defineWindow((ctx) => {
     if (!ok) return
     state.busy = name
     redraw()
-    const res = await runOp(Process, "install", Object.assign(targetPayload(), {
+    let res = await runOp(Process, "install", Object.assign(targetPayload(), {
       source,
       sourceLabel,
-      id: sourceLabel,
+      id: sourceId(source, name),
       name,
       version: version || "",
     }))
+    if (res.conflict) {
+      // Same-named files exist that no manifest entry owns: ask before overwrite.
+      const force = await Dialog.ConfirmAsync({
+        title: I18n.T("market.confirm.conflict"),
+        body: (res.conflicts || []).join("\n"),
+        confirmLabel: I18n.T("market.install"),
+        destructive: true,
+      })
+      if (force) {
+        res = await runOp(Process, "install", Object.assign(targetPayload(), {
+          source,
+          sourceLabel,
+          id: sourceId(source, name),
+          name,
+          version: version || "",
+          force: true,
+        }))
+      } else {
+        res = { ok: false, error: I18n.T("market.cancelled") }
+      }
+    }
     state.busy = ""
     if (res.ok) {
       Toast.Success(I18n.T("market.toast.install.ok", { name }))
@@ -356,7 +415,7 @@ module.exports = plugin.defineWindow((ctx) => {
     if (!raw) return
     const source = parseLocalSource(raw)
     const name = raw.replace(/[\\\/]+$/, "").split(/[\\\/]/).pop() || "local"
-    await installSource(source, raw, name, "")
+    await installSource(source, raw, name.replace(/\.git$/i, ""), "")
   }
 
   // ---- rendering -------------------------------------------------------------
@@ -380,8 +439,10 @@ module.exports = plugin.defineWindow((ctx) => {
           (state.detail.analyzing ? "a" : "") +
           (state.detail.entry ? "E" + state.detail.entry.id : "") +
           (state.detail.sub ? "S" + state.detail.sub.rel + (state.detail.sub.loading ? "L" : "") + (state.detail.sub.content || "").length : "") +
-          state.detail.aiError
+          (state.detail.aiError || "") +
+          (state.detail.error || "")
         : "",
+      prefs.Get().autoTranslate !== false ? "at" : "AT",
       state.installedLoaded ? 1 : 0,
       state.installed.map((e) => e.id).join(","),
       state.busy,
@@ -442,6 +503,7 @@ module.exports = plugin.defineWindow((ctx) => {
       value: state.tab,
       onChange: view.Handler((e) => {
         state.tab = e.value
+        state.error = ""
         if (state.tab === "installed" && !state.installedLoaded) {
           task.spawn(() => refreshInstalled())
         }
@@ -478,6 +540,12 @@ module.exports = plugin.defineWindow((ctx) => {
   function marketRow(view, item) {
     const busy = state.busy === item.name
     const done = isInstalled(item.name)
+    const updatable = updateAvailable(item)
+    const installAction = view.Handler(() => {
+      task.spawn(() =>
+        installSource({ kind: "npm", pkg: item.name, version: item.version }, "npm:" + item.name + "@" + item.version, item.name, item.version),
+      )
+    })
     return ui.row(
       {
         key: "row-" + item.name,
@@ -533,21 +601,27 @@ module.exports = plugin.defineWindow((ctx) => {
             ui.row({ key: "tags", w: "full", gap: 4 }, typePills((item.categories || []).slice(0, 3))),
           ],
         ),
-        done
-          ? ui.pill({ key: "done", text: I18n.T("market.installed.tag"), icon: "circle-check", tone: "success" })
-          : ui.button({
-              key: "install",
-              text: I18n.T("market.install"),
-              icon: "download",
+        updatable
+          ? ui.button({
+              key: "update",
+              text: I18n.T("market.update"),
+              icon: "refresh",
               size: "small",
               variant: "contrast",
               loading: busy,
-              onPress: view.Handler(() => {
-                task.spawn(() =>
-                  installSource({ kind: "npm", pkg: item.name, version: item.version }, "npm:" + item.name + "@" + item.version, item.name, item.version),
-                )
+              onPress: installAction,
+            })
+          : done
+            ? ui.pill({ key: "done", text: I18n.T("market.installed.tag"), icon: "circle-check", tone: "success" })
+            : ui.button({
+                key: "install",
+                text: I18n.T("market.install"),
+                icon: "download",
+                size: "small",
+                variant: "contrast",
+                loading: busy,
+                onPress: installAction,
               }),
-            }),
       ],
     )
   }
@@ -672,26 +746,35 @@ module.exports = plugin.defineWindow((ctx) => {
           minW: 0,
           truncate: true,
         }),
-        ui.iconButton({
-          key: "link",
-          icon: "square-arrow-top-right",
-          variant: "ghost",
-          size: "small",
-          label: I18n.T("market.open.npm"),
-          onPress: view.Handler(() => {
-            System.OpenExternal(item.links && item.links.npm ? item.links.npm : "https://www.npmjs.com/package/" + item.name)
-          }),
-        }),
-      ]),
+        item.links && item.links.npm
+          ? ui.iconButton({
+              key: "link",
+              icon: "square-arrow-top-right",
+              variant: "ghost",
+              size: "small",
+              label: I18n.T("market.open.npm"),
+              onPress: view.Handler(() => {
+                System.OpenExternal(item.links.npm)
+              }),
+            })
+          : null,
+      ].filter(Boolean)),
       ui.row({ key: "detail-tags", w: "full", gap: 4 }, typePills((item.categories || []).slice(0, 3))),
       ui.text(item.description || "", { key: "desc", size: 12, color: "text-weak", w: "full" }),
+      d.error
+        ? ui.text(I18n.T("market.error") + ": " + d.error, {
+            key: "detail-error",
+            size: 11,
+            color: "status-warning",
+            w: "full",
+          })
+        : null,
       ui.row({ key: "detail-actions", w: "full", gap: 8, align: "center" }, [
-        isInstalled(item.name)
-          ? ui.pill({ key: "done", text: I18n.T("market.installed.tag"), icon: "circle-check", tone: "success" })
-          : ui.button({
-              key: "install",
-              text: I18n.T("market.install"),
-              icon: "download",
+        updateAvailable(item)
+          ? ui.button({
+              key: "update",
+              text: I18n.T("market.update"),
+              icon: "refresh",
               size: "small",
               variant: "contrast",
               loading: state.busy === item.name,
@@ -700,7 +783,22 @@ module.exports = plugin.defineWindow((ctx) => {
                   installSource({ kind: "npm", pkg: item.name, version: item.version }, "npm:" + item.name + "@" + item.version, item.name, item.version),
                 )
               }),
-            }),
+            })
+          : isInstalled(item.name)
+            ? ui.pill({ key: "done", text: I18n.T("market.installed.tag"), icon: "circle-check", tone: "success" })
+            : ui.button({
+                key: "install",
+                text: I18n.T("market.install"),
+                icon: "download",
+                size: "small",
+                variant: "contrast",
+                loading: state.busy === item.name,
+                onPress: view.Handler(() => {
+                  task.spawn(() =>
+                    installSource({ kind: "npm", pkg: item.name, version: item.version }, "npm:" + item.name + "@" + item.version, item.name, item.version),
+                  )
+                }),
+              }),
         d.entry
           ? ui.iconButton({
               key: "remove",
@@ -819,6 +917,19 @@ module.exports = plugin.defineWindow((ctx) => {
               }),
             }),
             d.translating ? ui.loader({ key: "t-loading", size: 12 }) : null,
+            ui.button({
+              key: "auto-trans",
+              text: I18n.T("market.ai.auto"),
+              size: "small",
+              variant: "ghost",
+              pressed: prefs.Get().autoTranslate !== false,
+              help: I18n.T("market.ai.auto.help"),
+              onPress: view.Handler(() => {
+                const p = prefs.Get()
+                prefs.Set(Object.assign({}, p, { autoTranslate: p.autoTranslate === false }))
+                redraw()
+              }),
+            }),
           ].filter(Boolean))
         : null,
       ui.divider({ key: "divider" }),
@@ -871,6 +982,12 @@ module.exports = plugin.defineWindow((ctx) => {
               ui.icon("flask", { key: "icon", size: 14, color: "icon-weak" }),
               ui.text(I18n.T("market.ai.title"), { key: "text", size: 12, color: "text-strong" }),
             ]),
+            ui.text(I18n.T("market.ai.disclaimer"), {
+              key: "disclaimer",
+              size: 10,
+              color: "text-weak",
+              w: "full",
+            }),
             ui.markdown({ key: "analysis-md", source: d.analysis, size: "small", w: "full" }),
           ])
         : null,
@@ -972,6 +1089,14 @@ module.exports = plugin.defineWindow((ctx) => {
 
   function localBody(view) {
     return [
+      state.error
+        ? ui.text(I18n.T("market.error") + ": " + state.error, {
+            key: "local-error",
+            size: 11,
+            color: "status-warning",
+            w: "full",
+          })
+        : null,
       ui.text(I18n.T("market.local.hint"), { key: "hint", size: 12, color: "text-weak", w: "full" }),
       ui.field({
         key: "local",

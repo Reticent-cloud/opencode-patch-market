@@ -53,7 +53,7 @@ function createCatalog(Http, getRegistry) {
     const url = base() + "/-/v1/search?text=" + encodeURIComponent(text) + "&size=" + size
     const res = await Http.FetchAsync({ url, timeout: 25 })
     if (!res.ok || !res.json) {
-      return { ok: false, error: res.error || "HTTP " + res.status }
+      return { ok: false, error: res.error || (res.status ? "HTTP " + res.status : "no response from registry") }
     }
     return { ok: true, objects: res.json.objects || [], total: res.json.total || 0 }
   }
