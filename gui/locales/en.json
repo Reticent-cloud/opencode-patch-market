@@ -57,5 +57,7 @@
   "market.ai.analyze": "AI summary",
   "market.ai.title": "AI Summary",
   "market.ai.fail": "AI call failed",
+  "market.inst.components": "Components",
+  "market.inst.back": "Back",
   "market.version": "v{{version}}"
 }

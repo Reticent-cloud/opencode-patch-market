@@ -57,5 +57,7 @@
   "market.ai.analyze": "AI 总结",
   "market.ai.title": "AI 总结",
   "market.ai.fail": "AI 调用失败",
+  "market.inst.components": "包含组件",
+  "market.inst.back": "返回",
   "market.version": "v{{version}}"
 }

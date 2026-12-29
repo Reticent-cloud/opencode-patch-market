@@ -202,6 +202,26 @@ function doList() {
   out({ ok: true, entries: readManifest(resolveTarget()) });
 }
 
+function doReadFile() {
+  const targetRoot = path.resolve(resolveTarget());
+  const rel = String(args.rel || "").replace(/\\/g, "/");
+  const full = path.resolve(targetRoot, rel);
+  if (full !== targetRoot && !full.startsWith(targetRoot + path.sep)) fail("path escapes target: " + rel);
+  let file = full;
+  try {
+    if (fs.statSync(full).isDirectory()) file = path.join(full, "SKILL.md");
+  } catch (e) {
+    fail("not found: " + rel);
+  }
+  let content;
+  try {
+    content = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    fail("cannot read: " + rel);
+  }
+  out({ ok: true, file: path.basename(file), content: content.slice(0, 60000) });
+}
+
 // ---- AI (translate / analyze) -----------------------------------------------
 
 function readJsonc(file) {
@@ -318,6 +338,7 @@ try {
   else if (cmd === "scan") doScan();
   else if (cmd === "uninstall") doUninstall();
   else if (cmd === "list") doList();
+  else if (cmd === "read-file") doReadFile();
   else if (cmd === "ai") {
     // doAi is async: keep the process alive until it answers.
     doAi().catch((e) => fail((e && e.stack) || String(e)));

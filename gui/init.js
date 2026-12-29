@@ -115,8 +115,20 @@ module.exports = plugin.defineWindow((ctx) => {
     redraw()
   }
 
-  async function openDetail(item) {
-    state.detail = { item, readme: "", translation: "", analysis: "", lang: "zh", loading: true, translating: false, analyzing: false, aiError: "" }
+  async function openDetail(item, entry) {
+    state.detail = {
+      item,
+      entry: entry || null,
+      sub: null,
+      readme: "",
+      translation: "",
+      analysis: "",
+      lang: "zh",
+      loading: true,
+      translating: false,
+      analyzing: false,
+      aiError: "",
+    }
     redraw()
     const res = await catalog.detail(item.name)
     if (state.detail && state.detail.item.name === item.name) {
@@ -133,6 +145,58 @@ module.exports = plugin.defineWindow((ctx) => {
       } else {
         state.detail.error = res.error || ""
       }
+      redraw()
+    }
+  }
+
+  /** Open the detail page for an installed entry, with its component list. */
+  function openInstalledDetail(entry) {
+    const types = []
+    for (const t of entry.types || []) if (types.indexOf(t) === -1) types.push(t)
+    const item = {
+      name: entry.name,
+      version: entry.version || "",
+      description: "",
+      keywords: [],
+      categories: types,
+      downloads: 0,
+      date: "",
+      links: {
+        npm: "https://www.npmjs.com/package/" + entry.name,
+        homepage: "",
+        repository: "",
+      },
+    }
+    task.spawn(() => openDetail(item, entry))
+  }
+
+  /** Group an entry's installed files by component type. */
+  function entryGroups(entry) {
+    const groups = {}
+    for (const rel of entry.files || []) {
+      const norm = String(rel).replace(/\\/g, "/")
+      const seg = norm.split("/")
+      const head = seg[0] === "plugins" ? "plugin" : seg[0]
+      const name = seg.slice(1).join("/") || norm
+      if (!groups[head]) groups[head] = []
+      groups[head].push({ name, rel: norm })
+    }
+    return groups
+  }
+
+  async function openComponentFile(entry, comp) {
+    if (!state.detail) return
+    state.detail.sub = { name: comp.name, rel: comp.rel, content: "", loading: true }
+    redraw()
+    const res = await runOp(
+      Process,
+      "read-file",
+      Object.assign(targetPayload(), { rel: comp.rel }),
+    )
+    if (state.detail && state.detail.sub && state.detail.sub.rel === comp.rel) {
+      state.detail.sub.loading = false
+      state.detail.sub.content = res.ok ? res.content || "" : ""
+      state.detail.sub.error = res.ok ? "" : res.error || ""
       redraw()
     }
   }
@@ -241,6 +305,9 @@ module.exports = plugin.defineWindow((ctx) => {
     state.busy = ""
     if (res.ok) {
       Toast.Success(I18n.T("market.toast.uninstall.ok", { name: entry.name }))
+      if (state.detail && state.detail.entry && state.detail.entry.id === entry.id) {
+        state.detail = null
+      }
     } else {
       Toast.Error(I18n.T("market.toast.uninstall.fail"), res.error || "")
     }
@@ -293,6 +360,8 @@ module.exports = plugin.defineWindow((ctx) => {
           state.detail.lang +
           (state.detail.translating ? "t" : "") +
           (state.detail.analyzing ? "a" : "") +
+          (state.detail.entry ? "E" + state.detail.entry.id : "") +
+          (state.detail.sub ? "S" + state.detail.sub.rel + (state.detail.sub.loading ? "L" : "") + (state.detail.sub.content || "").length : "") +
           state.detail.aiError
         : "",
       state.installedLoaded ? 1 : 0,
@@ -614,6 +683,20 @@ module.exports = plugin.defineWindow((ctx) => {
                 )
               }),
             }),
+        d.entry
+          ? ui.iconButton({
+              key: "remove",
+              icon: "trash",
+              variant: "ghost",
+              size: "small",
+              label: I18n.T("market.uninstall"),
+              help: I18n.T("market.uninstall"),
+              loading: state.busy === d.entry.id,
+              onPress: view.Handler(() => {
+                task.spawn(() => uninstallEntry(d.entry))
+              }),
+            })
+          : null,
         ui.button({
           key: "ai-analyze",
           text: I18n.T("market.ai.analyze"),
@@ -626,7 +709,7 @@ module.exports = plugin.defineWindow((ctx) => {
             task.spawn(() => runAnalysis())
           }),
         }),
-      ]),
+      ].filter(Boolean)),
       d.aiError
         ? ui.text(I18n.T("market.ai.fail") + ": " + d.aiError, {
             key: "ai-error",
@@ -634,6 +717,70 @@ module.exports = plugin.defineWindow((ctx) => {
             color: "status-warning",
             w: "full",
           })
+        : null,
+      d.entry
+        ? ui.col({ key: "components", w: "full", gap: 6 }, [
+            ui.divider({ key: "components-divider" }),
+            ui.row({ key: "components-title", w: "full", gap: 6, align: "center" }, [
+              ui.icon("bullet-list", { key: "icon", size: 14, color: "icon-weak" }),
+              ui.text(
+                I18n.T("market.inst.components") + " (" + (d.entry.files || []).length + ")",
+                { key: "text", size: 12, color: "text-strong" },
+              ),
+            ]),
+            ...Object.keys(entryGroups(d.entry)).map((type) =>
+              ui.col({ key: "grp-" + type, w: "full", gap: 2 }, [
+                ui.text(I18n.T("market.types." + type), {
+                  key: "grp-title",
+                  size: 11,
+                  color: "text-weak",
+                }),
+                ...entryGroups(d.entry)[type].map((comp) =>
+                  ui.row(
+                    {
+                      key: "comp-" + comp.rel,
+                      w: "full",
+                      minH: 26,
+                      px: 6,
+                      py: 3,
+                      gap: 6,
+                      align: "center",
+                      radius: 5,
+                      role: "button",
+                      cursor: "pointer",
+                      hover: "surface-hover",
+                      press: "surface-press",
+                      onPress: view.Handler(() => {
+                        task.spawn(() => openComponentFile(d.entry, comp))
+                      }),
+                    },
+                    [
+                      ui.icon(
+                        type === "skill"
+                          ? "post-skill"
+                          : type === "agent"
+                            ? "models"
+                            : type === "command"
+                              ? "terminal"
+                              : "extensions",
+                        { key: "icon", size: 12, color: "icon-weak" },
+                      ),
+                      ui.text(comp.name, {
+                        key: "name",
+                        size: 12,
+                        color: "text-base",
+                        grow: 1,
+                        minW: 0,
+                        truncate: true,
+                        help: comp.rel,
+                      }),
+                      ui.icon("outline-chevron-right", { key: "go", size: 10, color: "icon-weak" }),
+                    ],
+                  ),
+                ),
+              ]),
+            ),
+          ])
         : null,
       d.readme
         ? ui.row({ key: "lang-row", w: "full", gap: 8, align: "center" }, [
@@ -657,16 +804,48 @@ module.exports = plugin.defineWindow((ctx) => {
           ].filter(Boolean))
         : null,
       ui.divider({ key: "divider" }),
-      d.loading
-        ? ui.col({ key: "readme-loading", w: "full", align: "center", pad: 16, gap: 8 }, [
-            ui.loader({ key: "loader", size: 16 }),
-            ui.text(I18n.T("market.readme.loading"), { key: "text", size: 12, color: "text-weak" }),
-          ])
-        : d.lang === "zh" && d.translation
-          ? ui.markdown({ key: "readme", source: d.translation, size: "small", w: "full" })
-          : d.readme
-            ? ui.markdown({ key: "readme", source: d.readme, size: "small", w: "full" })
-            : ui.text(I18n.T("market.readme.empty"), { key: "readme-empty", size: 12, color: "text-weak" }),
+      d.sub
+        ? d.sub.loading
+          ? ui.col({ key: "sub-loading", w: "full", align: "center", pad: 16, gap: 8 }, [
+              ui.loader({ key: "loader", size: 16 }),
+              ui.text(I18n.T("market.loading"), { key: "text", size: 12, color: "text-weak" }),
+            ])
+          : ui.col({ key: "sub", w: "full", gap: 6 }, [
+              ui.row({ key: "sub-head", w: "full", gap: 8, align: "center" }, [
+                ui.iconButton({
+                  key: "sub-back",
+                  icon: "outline-arrow-left",
+                  variant: "ghost",
+                  size: "small",
+                  label: I18n.T("market.inst.back"),
+                  onPress: view.Handler(() => {
+                    if (state.detail) state.detail.sub = null
+                    redraw()
+                  }),
+                }),
+                ui.text(d.sub.name, {
+                  key: "sub-name",
+                  size: 12,
+                  color: "text-strong",
+                  grow: 1,
+                  minW: 0,
+                  truncate: true,
+                }),
+              ]),
+              d.sub.error
+                ? ui.text(d.sub.error, { key: "sub-error", size: 11, color: "status-warning", w: "full" })
+                : ui.markdown({ key: "sub-md", source: d.sub.content, size: "small", w: "full" }),
+            ])
+        : d.loading
+          ? ui.col({ key: "readme-loading", w: "full", align: "center", pad: 16, gap: 8 }, [
+              ui.loader({ key: "loader", size: 16 }),
+              ui.text(I18n.T("market.readme.loading"), { key: "text", size: 12, color: "text-weak" }),
+            ])
+          : d.lang === "zh" && d.translation
+            ? ui.markdown({ key: "readme", source: d.translation, size: "small", w: "full" })
+            : d.readme
+              ? ui.markdown({ key: "readme", source: d.readme, size: "small", w: "full" })
+              : ui.text(I18n.T("market.readme.empty"), { key: "readme-empty", size: 12, color: "text-weak" }),
       d.analysis
         ? ui.col({ key: "analysis", w: "full", gap: 6 }, [
             ui.divider({ key: "analysis-divider" }),
@@ -715,7 +894,19 @@ module.exports = plugin.defineWindow((ctx) => {
           hover: "surface-hover",
         },
         [
-          ui.col({ key: "info", grow: 1, minW: 0, gap: 2 }, [
+          ui.col(
+            {
+              key: "info",
+              grow: 1,
+              minW: 0,
+              gap: 2,
+              role: "button",
+              cursor: "pointer",
+              onPress: view.Handler(() => {
+                openInstalledDetail(entry)
+              }),
+            },
+            [
             ui.row({ key: "line1", w: "full", gap: 6, align: "center" }, [
               ui.text(entry.name, {
                 key: "name",
